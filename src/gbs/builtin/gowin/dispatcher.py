@@ -11,6 +11,7 @@ from ...timing_summary import GowinTimingParser, TimingSummaryTask
 from . import task
 from .gw_sh import Session
 from .device_info import DeviceInfo, get_device_info
+from .version import GowinVersion, gowin_env
 
 class GowinDispatcher(BaseDispatcher):
     """Gowin FPGA synthesis backend
@@ -37,12 +38,14 @@ class GowinDispatcher(BaseDispatcher):
             context: BuildContext,
             vhdl_std: str,
             tool_name: str,
-            device_info: DeviceInfo
+            device_info: DeviceInfo,
+            gowin_version: GowinVersion | None = None,
     ):
         super().__init__(context, "gowin", tool_name=tool_name)
         self.output_base_name = "project"
         self.vhdl_std = vhdl_std
         self.device_info = device_info
+        self.gowin_version = gowin_version
         self._session: Session | None = None
 
         # Task references (created on first process() call with HDL)
@@ -66,19 +69,7 @@ class GowinDispatcher(BaseDispatcher):
         except FileNotFoundError:
             raise RuntimeError(f"gw_sh not found at {self.gowin_path / 'IDE' / 'bin' / 'gw_sh'}")
 
-        gw_lib = self.gowin_path / "IDE" / "lib"
-
-        env = {}
-
-        import platform
-
-        if platform.system() == "Darwin":
-            env["DYLD_LIBRARY_PATH"] = str(gw_lib)
-            env["QT_QPA_PLATFORM"] = "offscreen"
-        elif platform.system() == "Linux":
-            env["LD_LIBRARY_PATH"] = str(gw_lib)
-            env["QT_QPA_PLATFORM"] = "minimal"
-            env["DISPLAY"] = ""
+        env = gowin_env(self.gowin_path)
 
         # Inject user-specified environment variables from tool config
         env.update(self.tool_env)
@@ -116,6 +107,10 @@ class GowinDispatcher(BaseDispatcher):
 
         if has_hdl and self._pin_cst_task is None:
             # First call with HDL sources - create all tasks
+            if self.gowin_version is None:
+                self.warning("Could not detect Gowin suite version")
+            else:
+                self.info(f"Gowin suite version {self.gowin_version}")
             self.debug("Creating all Gowin build tasks")
             await self._create_all_tasks(output_base_name)
 
@@ -149,6 +144,9 @@ class GowinDispatcher(BaseDispatcher):
             typology=ResourceTypology.INTERMEDIATE,
             generated_by=self.name
         )
+        # Consumers inspecting the netlist to generate constraints for
+        # this same tool adapt their syntax to the release that reads it.
+        netlist_resource.metadata['gowin_version'] = self.gowin_version
 
         # Stamp file that marks "the gw_sh project description is consistent
         # with the current inputs". A real file rather than a VirtualResource

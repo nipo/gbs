@@ -122,6 +122,14 @@ class TestGowinPassDevice:
         assert pass_obj.device_info is None
         assert "rejected part" in pass_obj.probe()
 
+    def test_missing_install_root_reported_by_probe(self, tmp_path):
+        from gbs.builtin.gowin.passes import GowinSynthesizePass
+        from gbs.config.model import GBSConfig, ToolConfig
+        missing = tmp_path / "V1.9.10"
+        gbs_config = GBSConfig(tools=[ToolConfig(name="gowin", config={"path": str(missing)})])
+        pass_obj = GowinSynthesizePass({"target": {"part": self.PART}}, gbs_config=gbs_config)
+        assert "does not exist" in pass_obj.probe()
+
 
 class TestGowinDeviceCsvLayouts:
     OLD_ROW = ("gw1n9c-055,GW1N-UV9UG256C6/I5,GW1N,GW1N-9C,UBGA256,UV,C6/I5,"
@@ -144,3 +152,30 @@ class TestGowinDeviceCsvLayouts:
         assert (info.family, info.revision, info.package, info.voltage, info.speed) \
             == ("GW1N-9C", revision, "UBGA256", "UV", "C6/I5")
 
+
+class TestGowinVersion:
+    def test_parse_and_order(self):
+        from gbs.builtin.gowin.version import GowinVersion
+        old = GowinVersion.parse("V1.9.8.03")
+        assert old == (1, 9, 8, 3)
+        assert str(old) == "V1.9.8.03"
+        assert old < (1, 9, 12) < GowinVersion.parse("1.9.12.04")
+
+    @pytest.mark.parametrize("output, expected", [
+        ('Production version "GowinSynthesis V1.9.8.03"\n'
+         '      compiled (56783) Jan 24 2022, 14:30:53\n', (1, 9, 8, 3)),
+        ('This plugin does not support createPlatformOpenGLContext!\n'
+         'Tool Version "V1.9.12.04"\n', (1, 9, 12, 4)),
+        ('License verification failed  File can not be opened.\n', None),
+    ])
+    def test_detect(self, tmp_path, output, expected):
+        from gbs.builtin.gowin.version import detect_gowin_version
+        exe = tmp_path / "IDE" / "bin" / "GowinSynthesis"
+        exe.parent.mkdir(parents=True)
+        exe.write_text("#!/bin/sh\ncat <<'EOF'\n" + output + "EOF\n")
+        exe.chmod(0o755)
+        assert detect_gowin_version(tmp_path) == expected
+
+    def test_detect_missing_binary(self, tmp_path):
+        from gbs.builtin.gowin.version import detect_gowin_version
+        assert detect_gowin_version(tmp_path) is None

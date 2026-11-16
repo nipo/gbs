@@ -45,20 +45,28 @@ class GowinSynthesizePass(BasePass):
         self.vhdl_std = self.config.get("vhdl_standard", "1993")
         self.device = self.config.get("target", {}).get("part")
         self.gowin_path = None
+        self.gowin_version = None
         self.device_info = None
         self._tool_name = self.resolve_tool_identifier("gowin")
+        tool_env = {}
 
         if self.gbs_config:
             _tool_config = self.gbs_config.get_tool(self._tool_name)
             if _tool_config and "path" in _tool_config.config:
                 from ...utils import expand_path
                 self.gowin_path = expand_path(_tool_config.config["path"])
+                tool_env = _tool_config.config.get("env", {})
+
+        is_gowin_part = (self.device or "").lower().startswith("gw")
+        if is_gowin_part and self.gowin_path is not None and self.gowin_path.is_dir():
+            from .version import detect_gowin_version
+            self.gowin_version = detect_gowin_version(self.gowin_path, tool_env)
 
         # Resolved at construction, so a pass re-created without being
         # probed is as complete as a probed one. A part Gowin's device
         # CSV rejects is reported by probe().
         self.__device_error = None
-        if (self.device or "").lower().startswith("gw") and self.gowin_path is not None:
+        if is_gowin_part and self.gowin_path is not None and self.gowin_path.is_dir():
             from .device_info import get_device_info
             try:
                 self.device_info = get_device_info(self.gowin_path, self.device)
@@ -85,6 +93,11 @@ class GowinSynthesizePass(BasePass):
                 f"correct variant with `tool: gowin:<variant>` if the "
                 f"registered `gowin` refers to a different binary "
                 f"(e.g. gowin_pack)."
+            )
+        if not self.gowin_path.is_dir():
+            return (
+                f"Gowin install root {str(self.gowin_path)!r} of tool "
+                f"{self._tool_name!r} does not exist"
             )
         # A part Gowin's own device CSV rejects is a probe rejection, so
         # the plan-failure diagnostic lists it alongside every other
@@ -131,4 +144,5 @@ class GowinSynthesizePass(BasePass):
             vhdl_std = self.vhdl_std,
             tool_name = self._tool_name,
             device_info = self.device_info,
+            gowin_version = self.gowin_version,
         )]
