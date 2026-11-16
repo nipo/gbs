@@ -45,14 +45,24 @@ class DeviceInfo:
     
     @classmethod
     def from_csv(cls, line):
+        # Gowin inserted die and revision columns after the device name
+        # between 1.9.8 and 1.9.11:
+        #   old: id, part, series, device, package, voltage, speed, ...
+        #   new: id, part, series, device, die, revision, package, voltage, speed, ...
+        # The die name begins with the series name, a package never does.
+        if line[4].upper().startswith(line[2].upper()):
+            revision, package, voltage, speed = line[5:9]
+        else:
+            revision = ""
+            package, voltage, speed = line[4:7]
         return cls(
             internal_id = line[0],
             part = line[1],
             family = line[3],
-            revision = line[5],
-            package = line[6],
-            voltage = line[7],
-            speed = line[8],
+            revision = revision,
+            package = package,
+            voltage = voltage,
+            speed = speed,
             klut_count = cls._extract_klut_count(line[1])
             )
 
@@ -97,7 +107,7 @@ def get_device_info(gowin_path: Path, device: str) -> DeviceInfo:
     csv_path = gowin_path / "IDE" / "data" / "device" / "device_info.csv"
 
     if not csv_path.exists():
-        raise NotImplementedError("Cannot work without device_info.csv")
+        raise ValueError(f"{csv_path} does not exist")
 
     matching = []
     
@@ -106,6 +116,8 @@ def get_device_info(gowin_path: Path, device: str) -> DeviceInfo:
 
         # Find matching row (match column 2 with device)
         for row in reader:
+            if len(row) < 7:
+                continue
             dev = DeviceInfo.from_csv(row)
 
             if dev.matches(device):
@@ -115,6 +127,8 @@ def get_device_info(gowin_path: Path, device: str) -> DeviceInfo:
         raise ValueError(f"Bad part number {device}")
 
     if len(matching) > 1:
-        raise ValueError(f"Ambiguous part number {device}, use {device}#<revision>")
+        raise ValueError(
+            f"Ambiguous part number {device}, use {device}#<revision> "
+            f"or {device}##<device id>")
 
     return matching[0]

@@ -121,3 +121,26 @@ class TestGowinPassDevice:
         pass_obj = self.gowin_pass(tmp_path, "GW1N-LV1QN48C6/I5")
         assert pass_obj.device_info is None
         assert "rejected part" in pass_obj.probe()
+
+
+class TestGowinDeviceCsvLayouts:
+    OLD_ROW = ("gw1n9c-055,GW1N-UV9UG256C6/I5,GW1N,GW1N-9C,UBGA256,UV,C6/I5,"
+               "6,207,8640,6480,17280bit,468Kb,608Kb,20,2,\n")
+    NEW_ROW = ("gw1n9c-055,GW1N-UV9UG256C6/I5,GW1N,GW1N-9C,GW1N-9,C,UBGA256,UV,"
+               "C6/I5,6,208,8640,6480,,16Kb,468Kb,608Kb,5,2,\n")
+
+    @staticmethod
+    def install(tmp_path, row):
+        device_dir = tmp_path / "IDE" / "data" / "device"
+        device_dir.mkdir(parents=True)
+        (device_dir / "device_info.csv").write_text(row)
+        return tmp_path
+
+    @pytest.mark.parametrize("row, revision", [(OLD_ROW, ""), (NEW_ROW, "C")])
+    def test_layout(self, tmp_path, row, revision):
+        from gbs.builtin.gowin.device_info import get_device_info
+        info = get_device_info(self.install(tmp_path, row),
+                               "GW1N-UV9UG256C6/I5##gw1n9c-055")
+        assert (info.family, info.revision, info.package, info.voltage, info.speed) \
+            == ("GW1N-9C", revision, "UBGA256", "UV", "C6/I5")
+
