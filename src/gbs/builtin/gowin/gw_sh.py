@@ -1,9 +1,11 @@
 from __future__ import annotations
+import asyncio
 import re
 from typing import AsyncIterator
 from pathlib import Path
 
 from ...build import tcl
+from ...build.task import BuildError
 from ...ui.messages import MessageSeverity, ToolMessage
 
 __all__ = ["ProgressIndication", "Session", "GwShCommand", "LongRunningCommand"]
@@ -153,3 +155,56 @@ class LongRunningCommand(GwShCommand):
     def command(self) -> tcl.Command:
         """Return the command to execute"""
         return self._command
+
+    # Gowin license checkout sometimes fails on the first attempt to
+    # reach a network license server, and succeeds right after.
+    license_failure_pattern = re.compile(
+        r'licen[cs]e.*\b(fail|failed|not|lost|unavailable)\b'
+        r'|\b(fail|failed|cannot|can not|no more)\b.*licen[cs]e',
+        re.IGNORECASE)
+    license_retry_delay = 0.5
+
+    @classmethod
+    def is_license_failure(cls, msg) -> bool:
+        return (isinstance(msg, ToolMessage)
+                and bool(cls.license_failure_pattern.search(msg.message)))
+
+    async def work(self) -> None:
+        """Run the command, retrying once after a license checkout failure"""
+        await self.prepare()
+        cmd = self.command_get()
+        if await self._attempt(cmd, retry_allowed=True):
+            return
+        self.warning(f"License checkout failed, retrying in "
+                     f"{self.license_retry_delay}s")
+        await asyncio.sleep(self.license_retry_delay)
+        await self._attempt(cmd, retry_allowed=False)
+
+    async def _attempt(self, cmd: tcl.Command, retry_allowed: bool) -> bool:
+        """Run the command once
+
+        Returns False when the command should be retried: it reported a
+        license failure, with no error before it. Errors following a
+        license failure are its consequences and are reported as
+        warnings then. Raises BuildError on any other failure.
+        """
+        license_failed = False
+        had_error = False
+        async for msg in self.session.interact(cmd):
+            if not isinstance(msg, ToolMessage):
+                await self.message_handle(msg)
+                continue
+            license_failed |= self.is_license_failure(msg) and not had_error
+            if retry_allowed and license_failed \
+                    and msg.severity in (MessageSeverity.ERROR, MessageSeverity.FATAL):
+                msg.severity = MessageSeverity.WARNING
+            await self.message_handle(msg)
+            # Severity may have been forced by the tool configuration
+            had_error |= msg.severity in (MessageSeverity.ERROR, MessageSeverity.FATAL)
+        if retry_allowed and license_failed:
+            return False
+        if license_failed:
+            raise BuildError("License checkout failed")
+        if had_error:
+            raise BuildError("Command generated error messages")
+        return True

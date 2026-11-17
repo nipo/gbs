@@ -179,3 +179,59 @@ class TestGowinVersion:
     def test_detect_missing_binary(self, tmp_path):
         from gbs.builtin.gowin.version import detect_gowin_version
         assert detect_gowin_version(tmp_path) is None
+
+
+class ScriptedSession:
+    """A gw_sh session replaying one scripted output per command"""
+
+    def __init__(self, *outputs):
+        self.outputs = list(outputs)
+        self.commands = []
+
+    async def interact(self, command):
+        from gbs.builtin.gowin.gw_sh import Session
+        self.commands.append(str(command))
+        for line in self.outputs.pop(0):
+            yield Session.log_line_parse(line)
+
+
+class TestGowinLicenseRetry:
+    LICENSE_ERROR = ("ERROR  (EX0001) : Check out license failed, please check "
+                     "the gwlicense.ini file and ensure the license is available")
+    FOLLOW_UP = "ERROR  (EX0002) : Synthesis process cannot run due to error."
+    DESIGN_ERROR = "ERROR  (EX3000) : Undefined symbol 'foo'"
+    OK = "GowinSynthesis finish"
+
+    @staticmethod
+    async def run(tmp_path, session, monkeypatch):
+        from gbs.build import tcl
+        from gbs.builtin.gowin.gw_sh import LongRunningCommand
+        monkeypatch.setattr(LongRunningCommand, "license_retry_delay", 0)
+        context = BuildContext(base_output_path=tmp_path)
+        dispatcher = MockDispatcher(context)
+        dispatcher.tool_config = {}
+        task = LongRunningCommand(dispatcher, "syn", session,
+                                  tcl.Command(["run", "syn"]), [], [])
+        await task.work()
+
+    @pytest.mark.asyncio
+    async def test_retries_once_after_license_failure(self, tmp_path, monkeypatch):
+        session = ScriptedSession([self.LICENSE_ERROR, self.FOLLOW_UP], [self.OK])
+        await self.run(tmp_path, session, monkeypatch)
+        assert session.commands == ["run {syn}"] * 2
+
+    @pytest.mark.asyncio
+    async def test_fails_after_second_license_failure(self, tmp_path, monkeypatch):
+        from gbs.build.task import BuildError
+        session = ScriptedSession([self.LICENSE_ERROR], [self.LICENSE_ERROR])
+        with pytest.raises(BuildError, match="License"):
+            await self.run(tmp_path, session, monkeypatch)
+        assert len(session.commands) == 2
+
+    @pytest.mark.asyncio
+    async def test_design_error_is_not_retried(self, tmp_path, monkeypatch):
+        from gbs.build.task import BuildError
+        session = ScriptedSession([self.DESIGN_ERROR, self.LICENSE_ERROR], [self.OK])
+        with pytest.raises(BuildError):
+            await self.run(tmp_path, session, monkeypatch)
+        assert len(session.commands) == 1
