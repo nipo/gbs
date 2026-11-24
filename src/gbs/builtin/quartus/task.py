@@ -544,6 +544,8 @@ class QuartusPfgConvert(Task):
         title: str,
         inputs: list,
         outputs: list,
+        options: list[str] = (),
+        target: "Path | None" = None,
     ):
         super().__init__(
             dispatcher=dispatcher,
@@ -554,23 +556,30 @@ class QuartusPfgConvert(Task):
         )
         self.quartus_bin = dispatcher._get_quartus_bin()
         self.executable = "quartus_pfg" if dispatcher.is_pro else "quartus_cpf"
+        # Extra -o options, and the output path given to quartus_pfg when
+        # it differs from the outputs, as for split files it names itself.
+        self.options = list(options)
+        self.target = target
 
     async def work(self) -> None:
         sof_input, = [r for r in self.inputs
                       if isinstance(r, Resource) and r.file_type == 'quartus-sof']
         hps_fsbl_inputs = [r for r in self.inputs
                            if isinstance(r, Resource) and r.file_type == 'quartus-hps-fsbl']
-        output, = self.outputs
-
-        output.path.parent.mkdir(parents=True, exist_ok=True)
+        outputs = list(self.outputs)
+        # quartus_pfg runs from the output directory: paths are absolute.
+        target = (self.target if self.target is not None else outputs[0].path).absolute()
+        target.parent.mkdir(parents=True, exist_ok=True)
 
         cmd = [
             str(self.quartus_bin / self.executable),
-            "-c", str(sof_input.path), str(output.path)
+            "-c", str(sof_input.path), str(target)
         ]
         if hps_fsbl_inputs:
             hps_fsbl_input, = hps_fsbl_inputs
             cmd += ["-o", f"hps_path={hps_fsbl_input.path}"]
+        for option in self.options:
+            cmd += ["-o", option]
 
         self.info(f"Running {self.executable}")
 
@@ -588,6 +597,10 @@ class QuartusPfgConvert(Task):
                 tool=self.executable,
                 message=f"{self.executable} failed with return code {process.returncode}",
             )
+
+        missing = [str(o.path) for o in outputs if not o.path.exists()]
+        if missing:
+            raise RuntimeError(f"{self.executable} did not make {', '.join(missing)}")
 
         self.info(f"{self.executable} complete")
 

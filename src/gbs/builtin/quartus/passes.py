@@ -24,12 +24,18 @@ class QuartusSynthesizePass(BasePass):
                  quartus-qsys-script, quartus-hps-fsbl
     Output types: quartus-sof, quartus-jam, quartus-rbf,
                   quartus-hps-sof, quartus-hps-jam, quartus-hps-rbf,
+                  quartus-hps-periph-rbf, quartus-core-rbf,
                   quartus-synthesis-report, quartus-pnr-report, quartus-project
 
     The quartus-hps-* output types are the payload-bearing variants of
     quartus-sof/jam/rbf: same format, but with the HPS first-stage
     bootloader (the quartus-hps-fsbl input) embedded. Plain
     quartus-sof/jam/rbf outputs never embed the FSBL.
+
+    quartus-hps-periph-rbf and quartus-core-rbf are the two halves of a
+    design whose HPS boots first (HPS_INITIALIZATION "HPS FIRST"): the
+    peripheral image, with the I/O, the HPS and its FSBL, configured by
+    the SDM, then the core image, which the HPS configures once running.
 
     quartus-project is the odd one out: it's just the generated .qpf/.qsf,
     and requesting it alone skips the whole synthesis pipeline (see
@@ -47,6 +53,8 @@ class QuartusSynthesizePass(BasePass):
         "quartus-hps-sof",
         "quartus-hps-jam",
         "quartus-hps-rbf",
+        "quartus-hps-periph-rbf",
+        "quartus-core-rbf",
         "quartus-synthesis-report",
         "quartus-pnr-report",
         "quartus-project",

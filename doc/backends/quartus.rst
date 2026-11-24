@@ -28,6 +28,7 @@ Supported Outputs
 - ``quartus-jam``: JAM STAPL file, converted from the ``.sof`` via ``quartus_pfg``/``quartus_cpf``
 - ``quartus-rbf``: Raw Binary File, converted from the ``.sof`` via ``quartus_pfg``/``quartus_cpf``
 - ``quartus-hps-sof``, ``quartus-hps-jam``, ``quartus-hps-rbf``: same formats with the HPS first-stage bootloader embedded — see "HPS First-Stage Bootloader" below
+- ``quartus-hps-periph-rbf``, ``quartus-core-rbf``: the peripheral and core images of a design whose HPS boots first — see "HPS First" below
 - ``quartus-synthesis-report``: Aggregated synthesis report
 - ``quartus-pnr-report``: Aggregated place-and-route report
 - ``quartus-project``: Generated Quartus project file (``.qpf``, with a matching ``.qsf`` alongside it), ready to open in the Quartus GUI — see "Project-Only Output" below
@@ -224,6 +225,17 @@ Each ``quartus-hps-*`` output is generated from the payload-free ``.sof`` by pas
 ``quartus-hps-sof`` is a ``.sof``-to-``.sof`` conversion that exists solely to embed the payload.
 
 Requesting a ``quartus-hps-*`` output without a ``quartus-hps-fsbl`` source is a configuration error, and so is the reverse — an FSBL source in a build whose outputs never embed it almost certainly means the payload was expected somewhere. Use source filters to drop the FSBL from output groups that don't produce ``quartus-hps-*`` files.
+
+HPS First
+---------
+
+A design with ``HPS_INITIALIZATION "HPS FIRST"`` is configured in two phases: the SDM configures the peripheral image, the I/O and the HPS with its FSBL, then software on the HPS configures the core image, the fabric. ``quartus-hps-periph-rbf`` and ``quartus-core-rbf`` are both made by one conversion, which requires a ``quartus-hps-fsbl`` source as well:
+
+.. code-block:: bash
+
+   quartus_pfg -c project.sof project_split.rbf -o hps_path=src/fsbl.hex -o hps=1
+
+``quartus_pfg`` names the two files itself, ``project_split.hps.rbf`` and ``project_split.core.rbf``.
 
 Filter Variables
 ----------------

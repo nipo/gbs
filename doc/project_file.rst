@@ -461,6 +461,7 @@ Supported compression suffixes:
 - ``quartus-jam`` - JAM STAPL file
 - ``quartus-rbf`` - Raw Binary File
 - ``quartus-hps-sof``, ``quartus-hps-jam``, ``quartus-hps-rbf`` - same formats with the HPS first-stage bootloader embedded (require a ``quartus-hps-fsbl`` source)
+- ``quartus-hps-periph-rbf``, ``quartus-core-rbf`` - peripheral and core images of an HPS-first design (require a ``quartus-hps-fsbl`` source)
 
 **Report output types:**
 

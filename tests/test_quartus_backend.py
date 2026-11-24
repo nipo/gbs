@@ -652,6 +652,42 @@ async def test_hps_fsbl_wired_into_hps_tasks_only(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_hps_first_split_outputs_come_from_one_conversion(tmp_path):
+    """Test that the HPS-first peripheral and core RBFs come from one quartus_pfg run
+
+    quartus_pfg -o hps=1 writes <base>.hps.rbf and <base>.core.rbf from one
+    conversion, naming them itself from the target it is given: one task
+    makes both outputs, with the FSBL attached as for the other hps outputs.
+    """
+    ctx = BuildContext(base_output_path=tmp_path, gbs_config=FakeGBSConfig())
+    ctx.set_output_group_context(topcell="top", output_group=SimpleNamespace(name=""))
+
+    dispatcher = QuartusDispatcher(
+        context=ctx,
+        vhdl_std="1993",
+        tool="quartus",
+        target={"part": "A5ED065BB23AE4S"},
+    )
+
+    fsbl_path = tmp_path / "u-boot-spl-dtb.hex"
+    fsbl_path.write_text("")
+    fsbl_resource = ctx.get_resource(fsbl_path, file_type="quartus-hps-fsbl")
+    ctx.add_pending(fsbl_resource)
+    for file_type, filename in (("quartus-hps-periph-rbf", "design.hps.rbf"), ("quartus-core-rbf", "design.core.rbf")):
+        ctx.add_pending(ctx.get_resource(tmp_path / filename, file_type=file_type, typology=ResourceTypology.OUTPUT))
+
+    await dispatcher._task_graph_create()
+
+    split_task, = [s for s in ctx.steps if getattr(s, "name", None) == "quartus_split_rbf"]
+    assert fsbl_resource in split_task.inputs
+    assert [o.file_type for o in split_task.outputs] == ["quartus-hps-periph-rbf", "quartus-core-rbf"]
+    assert split_task.options == ["hps=1"]
+    assert split_task.target.name.endswith("_split.rbf")
+    assert [o.path.name for o in split_task.outputs] == [
+        split_task.target.name.replace(".rbf", ".hps.rbf"), split_task.target.name.replace(".rbf", ".core.rbf")]
+
+
+@pytest.mark.asyncio
 async def test_hps_output_without_fsbl_source_raises_configuration_error(tmp_path):
     """Test that requesting a quartus-hps-* output without a quartus-hps-fsbl source fails
 

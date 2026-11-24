@@ -377,7 +377,8 @@ class QuartusDispatcher(BaseDispatcher):
         # requests no synthesis output at all.
         hps_fsbl_resources = self.context.filter_pending(file_type="quartus-hps-fsbl")
         requested_hps_types = [
-            t for t in ("quartus-hps-sof", "quartus-hps-jam", "quartus-hps-rbf")
+            t for t in ("quartus-hps-sof", "quartus-hps-jam", "quartus-hps-rbf",
+                        "quartus-hps-periph-rbf", "quartus-core-rbf")
             if self.output_requested(t)
         ]
         if len(hps_fsbl_resources) > 1: # only one FSBL file is accepted, as only one HPS instance can exist in a design
@@ -403,6 +404,7 @@ class QuartusDispatcher(BaseDispatcher):
             self.output_requested(t)
             for t in ("quartus-sof", "quartus-jam", "quartus-rbf",
                       "quartus-hps-sof", "quartus-hps-jam", "quartus-hps-rbf",
+                      "quartus-hps-periph-rbf", "quartus-core-rbf",
                       "quartus-synthesis-report", "quartus-pnr-report", "timing-summary")
         )
         if not needs_synthesis:
@@ -527,3 +529,21 @@ class QuartusDispatcher(BaseDispatcher):
                     outputs=[hps_resource],
                 )
                 hps_task.add_input(hps_fsbl_resources[0], consume=False)
+
+        # HPS-first designs: one quartus_pfg run with -o hps=1 splits the
+        # design into <base>.hps.rbf, the peripheral image with the FSBL,
+        # and <base>.core.rbf, the fabric.
+        if any(self.output_requested(t) for t in ("quartus-hps-periph-rbf", "quartus-core-rbf")):
+            split_task = task.QuartusPfgConvert(
+                dispatcher=self,
+                name="quartus_split_rbf",
+                title="Generate HPS-first peripheral and core RBFs",
+                inputs=[sof_resource],
+                outputs=[
+                    intermediate(output_files / f"{pn}_split.hps.rbf", "quartus-hps-periph-rbf"),
+                    intermediate(output_files / f"{pn}_split.core.rbf", "quartus-core-rbf"),
+                ],
+                options=["hps=1"],
+                target=output_files / f"{pn}_split.rbf",
+            )
+            split_task.add_input(hps_fsbl_resources[0], consume=False)
