@@ -215,6 +215,10 @@ async def cli(
     except ConfigError as e:
         raise click.ClickException(str(e)) from e
 
+    # Confine gbs and the tools it starts before anything heavy runs
+    from ..build.resources import confine
+    confine(gbs_config.resource_limits)
+
     # Cleanup old logs based on config (0 = keep all)
     max_log_count = gbs_config.max_log_count if gbs_config.max_log_count is not None else DEFAULT_MAX_LOG_COUNT
     gbs_logger.cleanup_old_logs(max_log_count)

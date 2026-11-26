@@ -165,6 +165,7 @@ class GBSConfig:
     - Repositories: Extend list unconditionally
     - max_parallel: Override (higher priority wins)
     - max_log_count: Override (higher priority wins)
+    - resources: Override per limit (higher priority wins)
     - Remote hosts: Override by name
     - Backend precedence: Extend list, later entries win
     """
@@ -174,6 +175,9 @@ class GBSConfig:
     max_parallel: Optional[int] = None  # Maximum parallel tasks (None = use default)
     max_log_count: Optional[int] = None  # Number of log files to keep (None = use default, 0 = keep all)
     file_url_template: str = DEFAULT_FILE_URL_TEMPLATE  # Template for OSC 8 file URLs
+    # Raw `resources:` mapping, limit name to value, null disabling a
+    # limit. Validated when parsed, see resource_limits.
+    resources: dict[str, Any] = field(default_factory=dict)
     loaded_files: list[Path] = field(default_factory=list)  # Config files that were loaded
     remote_hosts: dict[str, RemoteHostConfig] = field(default_factory=dict)
     # (backend substring, precedence) from `backend_precedence:` in
@@ -187,6 +191,12 @@ class GBSConfig:
     # through planning honours them uniformly.
     tool_overrides: list[tuple[str, str]] = field(default_factory=list)
     tool_version_overrides: list[tuple[str, str]] = field(default_factory=list)
+
+    @property
+    def resource_limits(self) -> "ResourceLimits":
+        """Resource limits of builds, defaults overridden by `resources:`"""
+        from ..build.resources import ResourceLimits
+        return ResourceLimits.from_config(self.resources)
 
     def precedence_of(self, backend_name: str) -> int:
         """Precedence of a backend when several plans remain, 0 by default"""
@@ -498,6 +508,7 @@ class GBSConfig:
             # Not specified in config, use default
             file_url_template = DEFAULT_FILE_URL_TEMPLATE
 
+        resources = cls._parse_resources(path, data.get('resources', {}))
         remote_hosts = cls._parse_remote_hosts(path, data.get('remote_hosts', {}))
         backend_precedence = cls._parse_backend_precedence(
             path, data.get('backend_precedence', {}))
@@ -509,9 +520,24 @@ class GBSConfig:
             max_parallel=max_parallel,
             max_log_count=max_log_count,
             file_url_template=file_url_template,
+            resources=resources,
             remote_hosts=remote_hosts,
             backend_precedence=backend_precedence,
         )
+
+    @staticmethod
+    def _parse_resources(path: Path, data: Any) -> dict[str, Any]:
+        """Parse and validate `resources:`, a mapping of limit name to value"""
+        from ..build.resources import ResourceLimits, ResourceLimitsError
+        if data is None:
+            return {}
+        if not isinstance(data, dict):
+            raise ConfigError(f"{path}: resources must be a mapping")
+        try:
+            ResourceLimits.from_config(data)
+        except ResourceLimitsError as e:
+            raise ConfigError(f"{path}: resources: {e}") from e
+        return dict(data)
 
     @staticmethod
     def _parse_backend_precedence(path: Path, data: Any) -> list[tuple[str, int]]:
@@ -659,6 +685,8 @@ class GBSConfig:
         # loaded_files: concatenate all
         merged_loaded_files = base.loaded_files + override.loaded_files
 
+        merged_resources = {**base.resources, **override.resources}
+
         merged_remote_hosts = {**base.remote_hosts, **override.remote_hosts}
 
         merged_backend_precedence = base.backend_precedence + override.backend_precedence
@@ -670,6 +698,7 @@ class GBSConfig:
             max_parallel=merged_max_parallel,
             max_log_count=merged_max_log_count,
             file_url_template=merged_file_url_template,
+            resources=merged_resources,
             loaded_files=merged_loaded_files,
             remote_hosts=merged_remote_hosts,
             backend_precedence=merged_backend_precedence,

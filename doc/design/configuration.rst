@@ -385,6 +385,39 @@ or project). Later levels override earlier ones.
       # or
       max_log_count: 0    # Keep all logs (disable cleanup)
 
+Resource Limits
+---------------
+
+``resources:`` limits the machine resources a build takes, so the
+machine stays usable while vendor tools run. The limits apply to gbs and
+to every tool it starts, all together. Each limit is overridden
+separately by later configuration levels. Setting one to ``null``
+disables it.
+
+.. code-block:: yaml
+
+   resources:
+     nice: 10            # scheduling niceness, 0 to 19
+     memory_high: 80%    # above this, the build is throttled
+     memory_max: 90%     # above this, the out-of-memory killer acts in the build
+     cpu_weight: 20      # CPU share under contention, others get 100
+     io_weight: 20       # disk share under contention, others get 100
+
+The values above are the defaults. Memory sizes are given in bytes, with
+a ``K``, ``M``, ``G`` or ``T`` suffix, or as a percentage of the physical
+memory.
+
+On Unix, gbs lowers its niceness at startup, and the tools inherit it.
+The other limits need Linux with cgroup v2 and a systemd user manager:
+gbs moves itself into a transient ``gbs-<pid>.scope`` unit carrying the
+limits. When the build exceeds ``memory_max``, the kernel kills one of
+its tools, which fails the build, instead of an unrelated application.
+Processes left behind in the scope are terminated when gbs exits. Where
+no user manager is reachable, these limits are skipped silently. Use
+``-d`` to see which limits gbs applied.
+
+On Windows, resource limits are ignored.
+
 Remote Hosts
 ------------
 
