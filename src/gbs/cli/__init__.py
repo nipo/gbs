@@ -351,6 +351,32 @@ async def cleanup_hub(ctx, result, **kwargs):
         set_global_hub(None)
 
 
+# Signals asking gbs to stop, other than the interrupt. Some do not exist
+# on every platform.
+TERMINATION_SIGNALS = ("SIGTERM", "SIGHUP")
+
+
+def forward_termination_signals():
+    """Make termination signals behave like an interrupt
+
+    The asyncio runner turns an interrupt into a cancellation of the
+    command, which unwinds the build and terminates the tool processes
+    it started. Other termination signals would kill gbs on the spot and
+    leave the tools running, so they are raised again as an interrupt.
+    """
+    import signal
+
+    def handler(signum, frame):
+        signal.raise_signal(signal.SIGINT)
+
+    for name in TERMINATION_SIGNALS:
+        signum = getattr(signal, name, None)
+        if signum is None:
+            continue
+        signal.signal(signum, handler)
+
+
 def main():
     """Entry point for the gbs command"""
+    forward_termination_signals()
     cli(_anyio_backend="asyncio")
