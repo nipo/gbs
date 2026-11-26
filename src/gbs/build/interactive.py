@@ -17,6 +17,7 @@ from .task import Task, BuildError, ToolFailure
 from ..ui.messages import MessageSeverity, ToolMessage
 from .platform import PtyProvider, ProcessControl, wrap_bat_argv
 from .subprocess import OUTPUT_TAIL_LINES
+from .process_tree import terminate_process_tree
 
 __all__ = ["Session", "CommandTask"]
 
@@ -40,6 +41,9 @@ class Session(ABC, Generic[CommandT]):
 
     prompt: str = "% "
     """Prompt string matched against stdout to detect command completion"""
+
+    close_timeout: float = 5.0
+    """Seconds given to the interpreter to exit on its own when closing"""
 
     def __init__(
         self,
@@ -419,7 +423,6 @@ class Session(ABC, Generic[CommandT]):
     def _kill_process_tree(self, force: bool = False):
         """Kill the process and its entire process tree.
 
-        Uses graceful shutdown first, then forceful kill.
         Operates on the process group/tree since we launched
         with process isolation.
 
@@ -434,32 +437,32 @@ class Session(ABC, Generic[CommandT]):
     async def close(self):
         """Shutdown interpreter cleanly.
 
-        Sends exit command, waits briefly, then kills the process
-        tree if still running. Ensures no orphaned children.
+        Sends exit command and waits briefly for the interpreter to
+        leave. The process tree is then terminated, whether the
+        interpreter left or not, so no descendant outlives the session.
+
+        An interpreter still busy with a command does not read the exit
+        command until that command completes, so the graceful phase is
+        bounded rather than waiting for it.
         """
         if self._process is None:
             return
 
-        # Try graceful exit first
+        async def graceful_exit():
+            try:
+                await self.session_close()
+            except Exception:
+                pass
+            await self._process.wait()
+
         try:
-            await self.session_close()
-        except Exception:
-            pass
+            await asyncio.wait_for(graceful_exit(), timeout=self.close_timeout)
+        except TimeoutError:
+            self._logger.debug("Session did not exit gracefully, killing process tree")
 
         async with self._lock:
             try:
-                await asyncio.wait_for(self._process.wait(), timeout=5.0)
-            except asyncio.TimeoutError:
-                # Graceful exit didn't work — kill the process tree
-                self._logger.debug("Session did not exit gracefully, killing process tree")
-                self._kill_process_tree()
-                try:
-                    await asyncio.wait_for(self._process.wait(), timeout=3.0)
-                except asyncio.TimeoutError:
-                    # Graceful kill didn't work — force kill
-                    self._logger.debug("Graceful kill did not work, forcing")
-                    self._kill_process_tree(force=True)
-                    await self._process.wait()
+                await terminate_process_tree(self._process)
             finally:
                 self._process = None
 

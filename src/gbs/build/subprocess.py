@@ -10,7 +10,8 @@ import os
 import shlex
 from ..ui.messages import MessageSeverity, ToolMessage
 from ..ui.reporter import UIReporter
-from .platform import wrap_bat_argv
+from .platform import ProcessControl, wrap_bat_argv
+from .process_tree import terminate_process_tree
 from .task import ToolFailure
 
 __all__ = ["MessageSubprocess"]
@@ -62,20 +63,38 @@ class MessageSubprocess(UIReporter):
         """Asynchronous iterator of messages. Messages from stdout and
         stderr transformers are mixed in the same iteration.  When
         iterator completes, process has exited.
+
+        When the iteration is abandoned before completion, typically
+        because the build is cancelled, the process and all its
+        descendants are terminated.
         """
         await self.__launch()
 
-        to_close = 2
-        while to_close:
-            msg = await self.__queue.get()
-            if msg is None:
-                to_close -= 1
-                continue
-            yield msg
+        completed = False
+        try:
+            to_close = 2
+            while to_close:
+                msg = await self.__queue.get()
+                if msg is None:
+                    to_close -= 1
+                    continue
+                yield msg
 
-        await self.process.wait()
-        await self.stdout_task
-        await self.stderr_task
+            await self.process.wait()
+            await self.stdout_task
+            await self.stderr_task
+            completed = True
+        finally:
+            if not completed:
+                await self.__abort()
+
+    async def __abort(self):
+        """Terminate the process tree and stop the stream readers"""
+        self.debug(f"Terminating process tree of pid {self.process.pid}")
+        await terminate_process_tree(self.process)
+        for task in (self.stdout_task, self.stderr_task):
+            task.cancel()
+        await asyncio.wait({self.stdout_task, self.stderr_task})
 
     @property
     def returncode(self):
@@ -172,6 +191,7 @@ class MessageSubprocess(UIReporter):
             stderr=asyncio.subprocess.PIPE,
             cwd=str(self.cwd),
             env=process_env,
+            **ProcessControl.subprocess_extra_kwargs(),
         )
 
         self.stdout_task = asyncio.create_task(

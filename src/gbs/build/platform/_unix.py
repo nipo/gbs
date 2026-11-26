@@ -56,7 +56,15 @@ class ProcessControl:
 
     @staticmethod
     def kill_process_tree(pid: int, force: bool = False):
-        """Kill a process and its entire process group.
+        """Kill a process and every descendant still in its session.
+
+        The process group is signalled first. Descendants that moved to
+        a group of their own but kept the session are then signalled one
+        by one, where processes can be listed.
+
+        Both the group and the session are addressed by the id of the
+        leader, so this works after the leader itself exited and was
+        reaped, as long as descendants remain.
 
         Args:
             pid: Process ID (must have been started with start_new_session=True)
@@ -64,9 +72,20 @@ class ProcessControl:
         """
         sig = signal.SIGKILL if force else signal.SIGTERM
         try:
-            os.killpg(os.getpgid(pid), sig)
+            os.killpg(pid, sig)
         except (ProcessLookupError, PermissionError):
             pass
+
+        if not ProcessControl.can_list_processes:
+            return
+
+        try:
+            stragglers = ProcessControl.list_session_processes(pid)
+        except OSError:
+            return
+
+        for info in stragglers:
+            ProcessControl.kill_process(info.pid, force=force)
 
     can_list_processes = sys.platform.startswith("linux")
     """Whether list_session_processes() is usable here (it needs /proc)."""
