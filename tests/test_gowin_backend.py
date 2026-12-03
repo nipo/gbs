@@ -235,3 +235,18 @@ class TestGowinLicenseRetry:
         with pytest.raises(BuildError):
             await self.run(tmp_path, session, monkeypatch)
         assert len(session.commands) == 1
+
+
+def test_gw_sh_startup_license_failure_is_retryable():
+    from gbs.build.task import ToolFailure
+    from gbs.builtin.gowin.gw_sh import Session
+
+    def failure(*tail):
+        return ToolFailure(message="exited", tool="gw_sh", argv=["gw_sh"],
+                           returncode=1, log_tail=list(tail))
+
+    session = Session(argv=["gw_sh"])
+    assert session.startup_retryable(failure(
+        "out: *** GOWIN Tcl Command Line Console  *** ",
+        "out: License verification failed  Server not responding."))
+    assert not session.startup_retryable(failure("out: Segmentation fault"))

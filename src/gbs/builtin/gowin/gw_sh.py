@@ -10,6 +10,18 @@ from ...ui.messages import MessageSeverity, ToolMessage
 
 __all__ = ["ProgressIndication", "Session", "GwShCommand", "LongRunningCommand"]
 
+# Gowin license checkout sometimes fails on the first attempt to reach a
+# network license server, and succeeds right after.
+_LICENSE_FAILURE_RE = re.compile(
+    r'licen[cs]e.*\b(fail|failed|not|lost|unavailable)\b'
+    r'|\b(fail|failed|cannot|can not|no more)\b.*licen[cs]e',
+    re.IGNORECASE)
+
+
+def is_license_failure(text: str) -> bool:
+    """Whether a line of Gowin output reports a license checkout failure"""
+    return bool(_LICENSE_FAILURE_RE.search(text))
+
 class ProgressIndication:
     """A progress indication specific to long-running tasks of gw_sh"""
 
@@ -26,6 +38,10 @@ class Session(tcl.Session):
 
     # Gowin-specific prompt
     prompt = "% "
+
+    def startup_retryable(self, failure) -> bool:
+        """gw_sh checks its license at startup, and exits when it fails"""
+        return any(is_license_failure(line) for line in failure.log_tail)
 
     # Regex patterns for parsing Gowin output
     progress_pattern = re.compile(r'^\[(?P<pct>[0-9]+)%\] (?P<message>.*)$')
@@ -156,18 +172,11 @@ class LongRunningCommand(GwShCommand):
         """Return the command to execute"""
         return self._command
 
-    # Gowin license checkout sometimes fails on the first attempt to
-    # reach a network license server, and succeeds right after.
-    license_failure_pattern = re.compile(
-        r'licen[cs]e.*\b(fail|failed|not|lost|unavailable)\b'
-        r'|\b(fail|failed|cannot|can not|no more)\b.*licen[cs]e',
-        re.IGNORECASE)
     license_retry_delay = 0.5
 
-    @classmethod
-    def is_license_failure(cls, msg) -> bool:
-        return (isinstance(msg, ToolMessage)
-                and bool(cls.license_failure_pattern.search(msg.message)))
+    @staticmethod
+    def is_license_failure(msg) -> bool:
+        return isinstance(msg, ToolMessage) and is_license_failure(msg.message)
 
     async def work(self) -> None:
         """Run the command, retrying once after a license checkout failure"""
