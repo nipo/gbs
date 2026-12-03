@@ -294,11 +294,52 @@ class Session(ABC, Generic[CommandT]):
             self._stream_handler(self._stdout_stream, self.stdout_transform, "out"))
         self.stderr_task = None
 
+    startup_retry_delay: float = 0.5
+    """Delay before launching again after a retryable startup failure"""
+
+    def startup_retryable(self, failure: ToolFailure) -> bool:
+        """Whether a failure to reach the initial prompt is worth one retry
+
+        Override for tools failing transiently at startup.
+        """
+        return False
+
     async def _launch(self):
-        """Launch the interpreter process"""
+        """Launch the interpreter process and wait for its initial prompt
+
+        A startup failure accepted by `startup_retryable()` is retried
+        once, after `startup_retry_delay`.
+        """
+        if not await self._spawn():
+            return
+        try:
+            await self.session_init()
+        except ToolFailure as failure:
+            if not self.startup_retryable(failure):
+                raise
+            self._logger.warning(
+                f"{Path(self.argv[0]).name} failed to start "
+                f"({failure.log_tail[-1] if failure.log_tail else failure}), "
+                f"retrying in {self.startup_retry_delay}s")
+            for reader in (self.stdout_task, self.stderr_task):
+                if reader is not None:
+                    reader.cancel()
+            async with self._lock:
+                try:
+                    await terminate_process_tree(self._process)
+                finally:
+                    self._release_process()
+            self._queue = asyncio.Queue()
+            self._output_tail.clear()
+            await asyncio.sleep(self.startup_retry_delay)
+            if await self._spawn():
+                await self.session_init()
+
+    async def _spawn(self) -> bool:
+        """Start the interpreter process, False if it already runs"""
         async with self._lock:
             if self._process:
-                return
+                return False
             self._logger.debug(f"Launching interpreter with argv={self.argv} (pty={self.use_pty})")
 
             await self.prepare()
@@ -324,8 +365,7 @@ class Session(ABC, Generic[CommandT]):
                     await self._launch_with_pty(process_env)
             else:
                 await self._launch_with_pipes(process_env)
-
-        await self.session_init()
+        return True
 
     async def session_init(self):
         """Initialize session after process launch
@@ -464,21 +504,25 @@ class Session(ABC, Generic[CommandT]):
             try:
                 await terminate_process_tree(self._process)
             finally:
-                self._process = None
+                self._release_process()
 
-                # Clean up PTY resources (Unix)
-                if self._pty_transport:
-                    self._pty_transport.close()
-                    self._pty_transport = None
-                # Note: closing transport closes the underlying file,
-                # which closes the fd, so we don't close _pty_master_fd separately
-                self._pty_master_file = None
-                self._pty_master_fd = None
+    def _release_process(self):
+        """Forget the process and close its I/O, with the lock held"""
+        self._process = None
 
-                # Clean up ConPTY resources (Windows)
-                if self._conpty_session:
-                    self._conpty_session.close()
-                    self._conpty_session = None
+        # Clean up PTY resources (Unix)
+        if self._pty_transport:
+            self._pty_transport.close()
+            self._pty_transport = None
+        # Note: closing transport closes the underlying file,
+        # which closes the fd, so we don't close _pty_master_fd separately
+        self._pty_master_file = None
+        self._pty_master_fd = None
+
+        # Clean up ConPTY resources (Windows)
+        if self._conpty_session:
+            self._conpty_session.close()
+            self._conpty_session = None
 
     def __del__(self):
         """Safety net: kill process tree on garbage collection."""
