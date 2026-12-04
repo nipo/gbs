@@ -37,6 +37,7 @@ class VivadoSynthesizePass(VivadoPassBase):
         - vivado-usage-report: Resource utilization report
         - vivado-netlist-edif: Post-implementation EDIF netlist
         - vivado-drc-report: Design Rule Check report
+        - vivado-checkpoint: Post-implementation checkpoint
         - vivado-bitstream: Final bitstream file
     """
     name = "vivado-synthesize"
@@ -61,6 +62,7 @@ class VivadoSynthesizePass(VivadoPassBase):
         "vivado-usage-report",
         "vivado-netlist-edif",
         "vivado-drc-report",
+        "vivado-checkpoint",
         # Canonical shared names + the legacy aliases planners have
         # been trained on. Passing both keeps existing project files
         # working; new projects should use the canonical form.
