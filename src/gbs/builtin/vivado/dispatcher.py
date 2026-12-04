@@ -42,6 +42,7 @@ OUTPUT_FILES = {
     "vivado-io-report": "io-report.txt",
     "vivado-netlist-edif": "pnr-netlist.edif",
     "vivado-drc-report": "drc-report.txt",
+    "vivado-checkpoint": "design.dcp",
     "bitstream": "final.bit",
 }
 

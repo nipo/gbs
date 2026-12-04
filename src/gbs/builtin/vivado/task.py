@@ -161,6 +161,11 @@ class NonProjectBuild(ProjectCommand):
                 "write_edif", "-force", str(rsrc.path)
             ]))
 
+        for rsrc in self.outputs_of_type("vivado-checkpoint"):
+            await self.command_run(tcl.Command([
+                "write_checkpoint", "-force", str(rsrc.path)
+            ]))        
+
         for rsrc in self.outputs_of_type("vivado-drc-report"):
             await self.command_run(tcl.Command([
                 "report_drc", "-file", str(rsrc.path)
