@@ -433,6 +433,7 @@ Supported compression suffixes:
 - ``vivado-power-report`` - Power estimation report
 - ``vivado-usage-report`` - Resource utilization report
 - ``vivado-netlist-edif`` - Post-implementation EDIF netlist
+- ``vivado-checkpoint`` - Post-implementation design checkpoint
 - ``vivado-drc-report`` - Design Rule Check report
 
 **Vivado IP Packaging:**
