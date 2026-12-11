@@ -1141,6 +1141,21 @@ class BuildContext(UIReporter):
         """
         return self._pending_dependents.get(path.resolve(), set()).copy()
 
+    def get_pending_unconsumed_sources(self) -> list['Resource']:
+        """Source resources no dispatcher took once the queue settled.
+
+        Every source a build enumerates must end up read by a pass of
+        the plan. One left pending would silently be missing from the
+        artifact.
+        """
+        from .task import ResourceTypology
+
+        return sorted(
+            (r for r in self._pending.values()
+             if r.typology == ResourceTypology.SOURCE),
+            key=lambda r: str(r.path),
+        )
+
     def get_pending_unsatisfied_outputs(self) -> list['Resource']:
         """Get output goals in pending queue that don't have producers yet.
 

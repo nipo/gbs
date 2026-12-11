@@ -902,6 +902,18 @@ class PlanRealization:
         )
         logger.info(f"  Converged after {iterations} iteration(s)")
 
+        # A partial coverage plan leaves the sources its passes cannot
+        # read on purpose; any other plan must read every source.
+        if self.project.partial_source_coverage:
+            return
+        unconsumed = self.build_ctx.get_pending_unconsumed_sources()
+        if unconsumed:
+            from ..planner.planner import PlanningError
+            raise PlanningError(
+                f"{len(unconsumed)} source(s) are consumed by no pass of the plan:\n"
+                + "\n".join(f"  - {r.file_type} at {r.path}" for r in unconsumed)
+            )
+
     async def execute(self):
         # Launch all steps and await them
         if self.build_ctx.steps:
