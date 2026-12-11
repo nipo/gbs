@@ -78,7 +78,8 @@ class YAMLRepository(Repository):
         for group in groups:
             for condition in group.conditions:
                 for source in condition.sources:
-                    types.add(source.file_type)
+                    if not source.ancillary:
+                        types.add(source.file_type)
                 # Recurse into nested groups
                 types.update(self._scan_file_types(condition.groups))
         return types
@@ -358,12 +359,16 @@ class YAMLRepositoryLoader(RepositoryLoader):
                 raise LoadError("Source specification missing 'files' field")
 
             variant = source_spec.get("variant")
+            ancillary = source_spec.get("ancillary", False)
+            if not isinstance(ancillary, bool):
+                raise LoadError("Source specification 'ancillary' must be a boolean")
 
             for file_path in source_spec["files"]:
                 result.append(SourceFile(
                     path=base_path / file_path,
                     file_type=file_type,
-                    variant=variant
+                    variant=variant,
+                    ancillary=ancillary,
                 ))
 
         return result

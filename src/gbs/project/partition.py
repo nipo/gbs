@@ -50,6 +50,7 @@ class PartitionTemplate:
 
         Returns all file types that could appear in any conditional branch.
         This is used for build planning before filter variables are known.
+        Ancillary sources are left out: their types do not drive planning.
 
         Returns:
             Set of file type strings
@@ -58,7 +59,8 @@ class PartitionTemplate:
 
         def collect_from_condition(condition: FilterCondition):
             for source in condition.sources:
-                file_types.add(source.file_type)
+                if not source.ancillary:
+                    file_types.add(source.file_type)
             for nested_group in condition.groups:
                 for nested_condition in nested_group.conditions:
                     collect_from_condition(nested_condition)
@@ -256,12 +258,16 @@ def _parse_sources(sources_data: list[dict], base_path: Path) -> list[SourceFile
             raise ValueError("Source specification missing 'files' field")
 
         variant = source_spec.get("variant")
+        ancillary = source_spec.get("ancillary", False)
+        if not isinstance(ancillary, bool):
+            raise ValueError("Source specification 'ancillary' must be a boolean")
 
         for file_path in source_spec["files"]:
             result.append(SourceFile(
                 path=base_path / file_path,
                 file_type=file_type,
-                variant=variant
+                variant=variant,
+                ancillary=ancillary,
             ))
 
     return result

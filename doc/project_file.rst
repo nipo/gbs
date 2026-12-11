@@ -144,6 +144,13 @@ Source file definitions:
          files:
            - pinout.cst
 
+       # Type left out of planning, see "Ancillary Sources" in the
+       # repositories design document
+       - file_type: xilinx-xdc
+         ancillary: true
+         files:
+           - extra.xdc
+
 Supported file types:
 
 - ``vhdl`` - VHDL source files

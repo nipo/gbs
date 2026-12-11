@@ -340,6 +340,40 @@ File types can have variants (e.g., VHDL-2008):
        files:
          - modern_code.vhd
 
+Ancillary Sources
+~~~~~~~~~~~~~~~~~
+
+The planner chooses passes before filter variables are known, so it has
+to consume every file type a repository may provide, whatever the
+conditions selecting them. A library shipping files only one toolchain
+reads, such as pin assignments or timing constraints for one vendor,
+would make planning fail for all the others.
+
+A source marked ``ancillary`` does not take its file type into
+planning:
+
+.. code-block:: yaml
+
+   groups:
+     pins:
+       - condition: fmc = "axe5_eagle"
+         sources:
+           - file_type: quartus-sdc
+             ancillary: true
+             files:
+               - fmc_axe5_eagle.sdc
+
+Once the build enumerates its sources, an ancillary source is no
+different from any other: a pass of the plan must consume it, or the
+build fails. An ancillary source must therefore be selected by a
+condition that only holds for builds able to read it. It only suits
+types read by a pass the plan holds anyway; a type needing a pass of
+its own to be consumed must stay a regular source so the planner
+includes that pass.
+
+A file type declared by both ancillary and regular sources still
+takes part in planning.
+
 Custom Repository Loaders
 -------------------------
 

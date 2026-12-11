@@ -21,11 +21,16 @@ class SourceFile:
             for this source (e.g. the support headers a VHPIDIRECT C file
             needs). Carried into the resource metadata and consumed by the
             backend that compiles the file.
+        ancillary: The file type does not take part in planning. The
+            source must still be consumed by the plan once enumerated:
+            a file meant for one toolchain only has to be selected by
+            a filter condition.
     """
     path: Path
     file_type: str
     variant: Optional[str] = None
     include_dirs: list[Path] = field(default_factory=list)
+    ancillary: bool = False
 
     def __str__(self) -> str:
         if self.variant:
@@ -81,7 +86,8 @@ class Repository(ABC):
 
         This is used by the build planner to determine what file types
         are available as sources. Implementation may return more file
-        types than actually selected for a build.
+        types than actually selected for a build. Types only declared by
+        ancillary sources are left out: they do not drive planning.
 
         Returns:
             Set of file type strings (e.g., {"vhdl", "verilog", "systemverilog"})
