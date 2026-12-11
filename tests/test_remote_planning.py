@@ -243,8 +243,8 @@ class TestCli:
         "root:\n"
         "  name: top\n"
         "  sources:\n"
-        "    - file_type: verilog\n"
-        "      files: [top.v]\n"
+        "    - file_type: vhdl\n"
+        "      files: [top.vhd]\n"
         "output:\n"
         "  - name: synth\n"
         "    topcell: top\n"
@@ -283,7 +283,7 @@ class TestCli:
         project = tmp_path / "project"
         project.mkdir()
         (project / "project.gbs.yaml").write_text(self.PROJECT)
-        (project / "top.v").write_text("module top; endmodule\n")
+        (project / "top.vhd").write_text("entity top is end entity;\narchitecture a of top is begin end architecture;\n")
         env = dict(remote.env)
         env.update({
             "HOME": str(local_home),
