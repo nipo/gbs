@@ -131,7 +131,7 @@ class QuartusDispatcher(BaseDispatcher):
         - HDL sources → quartus_map (reads the actual content)
                        + project setup (lists paths in QSF, consume=False)
         - Pin assignments → project setup (appended verbatim into QSF)
-        - SDC constraints → project setup (path listed in QSF, consume=False)
+        - SDC constraints → project setup (path listed in QSF)
                            + quartus_map/fit/sta (read actual content, consume=False)
         - Qsys systems → qsys_generate (produces a .qip)
                        → project setup (.qip path listed in QSF, consume=False)
@@ -164,7 +164,7 @@ class QuartusDispatcher(BaseDispatcher):
 
         for resource in self.context.filter_pending(file_type=["quartus-sdc"]):
             if resource.path not in existing_setup:
-                self._setup_task.add_input(resource, consume=False)
+                self._setup_task.add_input(resource)
             if self._map_task and resource.path not in existing_map:
                 self._map_task.add_input(resource, consume=False)
             if self._fit_task and resource.path not in existing_fit:
@@ -547,3 +547,8 @@ class QuartusDispatcher(BaseDispatcher):
                 target=output_files / f"{pn}_split.rbf",
             )
             split_task.add_input(hps_fsbl_resources[0], consume=False)
+
+        # Each conversion above reads the FSBL; it is consumed once all
+        # of them have it.
+        for resource in hps_fsbl_resources:
+            self.context.remove_pending(resource.path)
