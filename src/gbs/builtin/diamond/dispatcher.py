@@ -264,4 +264,4 @@ class DiamondDispatcher(BaseDispatcher):
         for source in self.context.filter_pending(file_type=["ecp5-lpf"]):
             if source.path not in existing_paths:
                 self.debug(f"Adding LPF constraint: {source.path}")
-                self._lpf_task.add_input(source, consume=False)
+                self._lpf_task.add_input(source)

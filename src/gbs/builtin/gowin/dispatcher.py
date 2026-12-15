@@ -397,10 +397,10 @@ class GowinDispatcher(BaseDispatcher):
         for source in cst_sources:
             if source.path not in existing_cst_paths:
                 self.debug(f"Adding new .cst constraint: {source.path}")
-                self._pin_cst_task.add_input(source, consume = False)
+                self._pin_cst_task.add_input(source)
 
         # Find new .sdc files
         for source in sdc_sources:
             if source.path not in existing_sdc_paths:
                 self.debug(f"Adding new .sdc constraint: {source.path}")
-                self._timing_sdc_task.add_input(source, consume = False)
+                self._timing_sdc_task.add_input(source)
