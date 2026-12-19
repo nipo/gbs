@@ -187,10 +187,13 @@ class ProjectCommand(VivadoCommand):
                     "file_type {XDC} used_in {synthesis implementation}")
 
             elif file_type == "xilinx-constraints-tcl":
+                # Constraint scripts query the design, its pins and
+                # clocks included: they run after every XDC file.
                 self.debug(f"Adding constraints TCL: {resource.path}")
                 await self.file_add("$constraints_fileset_obj", resource.path)
                 await self.file_properties_set(
-                    "file_type {TCL} used_in {synthesis implementation}")
+                    "file_type {TCL} used_in {synthesis implementation} "
+                    "processing_order {LATE}")
 
     async def source_chain(self, after_previous: bool) -> None:
         """Pin the file object in `$f` after the previously chained one

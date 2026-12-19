@@ -294,7 +294,7 @@ async def test_synthesis_add_sources(tmp_path):
         "set_property {-dict} {library {libe} used_in {synthesis implementation}} $f",
         "set {f} [add_files {-norecurse} {-fileset} $constraints_fileset_obj "
         f"[file {{normalize}} {{{tmp_path / 'f.tcl'}}}]]",
-        "set_property {-dict} {file_type {TCL} used_in {synthesis implementation}} $f",
+        "set_property {-dict} {file_type {TCL} used_in {synthesis implementation} processing_order {LATE}} $f",
     ]
 
 
