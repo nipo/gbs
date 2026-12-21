@@ -101,7 +101,8 @@ class OutputInventory:
 
         record["outputs"] = [
             {"type": of.type,
-             "path": str(of.path if plan is None else plan.output_path(of))}
+             "path": str(of.path if plan is None else plan.output_path(of)),
+             **({"dfx_partition": of.dfx_partition} if of.dfx_partition else {})}
             for of in output_group.outputs
         ]
         return record

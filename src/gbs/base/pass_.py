@@ -72,6 +72,10 @@ class BasePass:
     priority: int = 100
     types_with_library: set[str] = {"vhdl", "verilog"}
 
+    # Whether the pass implements the `dfx` section of an output group.
+    # Only plans with such a pass are kept for a group having one.
+    implements_dfx: bool = False
+
     redirect: str | None = None
 
     def __init__(self,

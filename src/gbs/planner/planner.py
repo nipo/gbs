@@ -322,6 +322,10 @@ class BuildPlanner(UIReporter):
                 continue
             if set(output_group.exclude_backends) & backends:
                 continue
+            # Other flows would build a static design with a hole in it
+            if output_group.dfx and not any(
+                    getattr(p.pass_obj, "implements_dfx", False) for p in pp.passes):
+                continue
 
             selected.append(pp)
 
@@ -551,6 +555,8 @@ class BuildPlanner(UIReporter):
                 backend_config['target'] = output_group.target
             if output_group.simulation:
                 backend_config['simulation'] = output_group.simulation
+            if output_group.dfx:
+                backend_config['dfx'] = output_group.dfx.to_dict()
 
             # Apply -t/--tool and --tool-version overrides captured at
             # the top-level CLI onto this backend's config, right

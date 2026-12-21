@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Any
 from ..repository.model import Repository, SourceFileSet
+from .dfx import DfxConfig
 
 @dataclass
 class OutputFile:
@@ -25,6 +26,7 @@ class OutputFile:
     """
     type: str
     path: Path
+    dfx_partition: Optional[str] = None  # DFX partition of a platform output
 
     def __str__(self) -> str:
         return f"OutputFile({self.type}, {self.path})"
@@ -90,6 +92,7 @@ class OutputGroup:
     target: dict[str, Any] = field(default_factory=dict)  # Target device configuration
     simulation: dict[str, Any] = field(default_factory=dict)
     partition: Optional[str] = None  # Root partition name (None = use default/only partition)
+    dfx: Optional[DfxConfig] = None  # Partial reconfiguration, None for a flat build
 
     # Build planning constraints
     require_passes: list[str] = field(default_factory=list)
