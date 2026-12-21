@@ -17,7 +17,61 @@ from ...report_aggregator import TextReport, aggregate_text
 from .project import ProjectCommand
 from .vivado_tcl import Session
 
-class NonProjectBuild(ProjectCommand):
+class ReportingCommand(ProjectCommand):
+    """Task able to report on the routed design open in its session"""
+
+    async def reports_generate(self):
+        """Write the report, netlist and checkpoint outputs of the task"""
+        await self.update_progress(0.7, "Reports")
+
+        self.info("Generating reports")
+        for rsrc in self.outputs_of_type("vivado-routing-report"):
+            await self.command_run(tcl.Command([
+                "report_route_status", "-file", str(rsrc.path)
+            ]))
+
+        for rsrc in self.outputs_of_type("vivado-io-report"):
+            await self.command_run(tcl.Command([
+                "report_io", "-file", str(rsrc.path)
+            ]))
+
+        for rsrc in self.outputs_of_type("vivado-timing-report"):
+            await self.command_run(tcl.Command([
+                "report_timing_summary", "-file", str(rsrc.path)
+            ]))
+
+        await self.update_progress(0.8, "Reports")
+
+        for rsrc in self.outputs_of_type("vivado-power-report"):
+            await self.command_run(tcl.Command([
+                "report_power", "-file", str(rsrc.path)
+            ]))
+
+        for rsrc in self.outputs_of_type("vivado-usage-report"):
+            await self.command_run(tcl.Command([
+                "report_utilization", "-file", str(rsrc.path)
+            ]))
+            await self.command_run(tcl.Command([
+                "report_utilization", "-file", str(rsrc.path), "-append", "-hierarchical"
+            ]))
+
+        for rsrc in self.outputs_of_type("vivado-netlist-edif"):
+            await self.command_run(tcl.Command([
+                "write_edif", "-force", str(rsrc.path)
+            ]))
+
+        for rsrc in self.outputs_of_type("vivado-checkpoint"):
+            await self.command_run(tcl.Command([
+                "write_checkpoint", "-force", str(rsrc.path)
+            ]))        
+
+        for rsrc in self.outputs_of_type("vivado-drc-report"):
+            await self.command_run(tcl.Command([
+                "report_drc", "-file", str(rsrc.path)
+            ]))
+
+
+class NonProjectBuild(ReportingCommand):
     """Run complete Vivado build flow.
 
     Automatically selects between:
@@ -114,62 +168,10 @@ class NonProjectBuild(ProjectCommand):
             await self._non_project_mode_build(topcell, userid)
 
         # Generate reports (shared — design is open in both modes at this point)
-        await self._generate_reports()
+        await self.reports_generate()
         self.error_check("write the reports")
 
         self.info("Build complete")
-
-    # ── Shared helpers ────────────────────────────────────────────
-
-    async def _generate_reports(self):
-        """Generate reports from the routed design (shared by both modes)"""
-        await self.update_progress(0.7, "Reports")
-
-        self.info("Generating reports")
-        for rsrc in self.outputs_of_type("vivado-routing-report"):
-            await self.command_run(tcl.Command([
-                "report_route_status", "-file", str(rsrc.path)
-            ]))
-
-        for rsrc in self.outputs_of_type("vivado-io-report"):
-            await self.command_run(tcl.Command([
-                "report_io", "-file", str(rsrc.path)
-            ]))
-
-        for rsrc in self.outputs_of_type("vivado-timing-report"):
-            await self.command_run(tcl.Command([
-                "report_timing_summary", "-file", str(rsrc.path)
-            ]))
-
-        await self.update_progress(0.8, "Reports")
-
-        for rsrc in self.outputs_of_type("vivado-power-report"):
-            await self.command_run(tcl.Command([
-                "report_power", "-file", str(rsrc.path)
-            ]))
-
-        for rsrc in self.outputs_of_type("vivado-usage-report"):
-            await self.command_run(tcl.Command([
-                "report_utilization", "-file", str(rsrc.path)
-            ]))
-            await self.command_run(tcl.Command([
-                "report_utilization", "-file", str(rsrc.path), "-append", "-hierarchical"
-            ]))
-
-        for rsrc in self.outputs_of_type("vivado-netlist-edif"):
-            await self.command_run(tcl.Command([
-                "write_edif", "-force", str(rsrc.path)
-            ]))
-
-        for rsrc in self.outputs_of_type("vivado-checkpoint"):
-            await self.command_run(tcl.Command([
-                "write_checkpoint", "-force", str(rsrc.path)
-            ]))        
-
-        for rsrc in self.outputs_of_type("vivado-drc-report"):
-            await self.command_run(tcl.Command([
-                "report_drc", "-file", str(rsrc.path)
-            ]))
 
     # ── Non-project mode (fast, HDL only) ─────────────────────────
 

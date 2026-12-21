@@ -6,6 +6,7 @@ the planner the same way; this module holds what they share.
 """
 
 from __future__ import annotations
+from pathlib import Path
 from typing import Any
 
 from ...base import BaseDispatcher, BasePass
@@ -40,26 +41,33 @@ class VivadoDispatcherBase(BaseDispatcher):
     def session_get(self) -> Session:
         """Get or create the shared Vivado TCL session"""
         if self.session is None:
-            vivado_path = expand_path(self.get_tool_option("path"))
-
-            try:
-                vivado_exe = resolve_tool_exe(vivado_path / "bin" / "vivado")
-            except FileNotFoundError:
-                raise RuntimeError(f"Vivado not found at {vivado_path}")
-
-            self.session = Session(
-                argv=[
-                    str(vivado_exe),
-                    "-mode", "tcl",
-                    "-nojournal",
-                    "-nolog",
-                ],
-                cwd=self.context.output_path,
-                env=self.tool_env or None,
-                use_pty=True,  # Vivado requires a tty for proper interactive behavior
-            )
+            self.session = self.session_create(self.context.output_path)
 
         return self.session
+
+    def session_create(self, cwd: Path) -> Session:
+        """Create a Vivado TCL session running in a directory
+
+        The caller owns the session and must close it.
+        """
+        vivado_path = expand_path(self.get_tool_option("path"))
+
+        try:
+            vivado_exe = resolve_tool_exe(vivado_path / "bin" / "vivado")
+        except FileNotFoundError:
+            raise RuntimeError(f"Vivado not found at {vivado_path}")
+
+        return Session(
+            argv=[
+                str(vivado_exe),
+                "-mode", "tcl",
+                "-nojournal",
+                "-nolog",
+            ],
+            cwd=cwd,
+            env=self.tool_env or None,
+            use_pty=True,  # Vivado requires a tty for proper interactive behavior
+        )
 
     def inputs_attach(self, task, accepted_types: set[str],
                       consume: bool | None = None) -> None:
