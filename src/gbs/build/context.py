@@ -71,6 +71,9 @@ class BuildContext(UIReporter):
         # files) read them.
         self.plan = None
         self.source_fileset = None
+        # HDL a plugin generates for a partition, by partition name, see
+        # generated_sources_register()
+        self.generated_sources: dict[str, list] = {}
         self.steps = set()
         self.running = set()
         self.__messages: list[ToolMessage] = []
@@ -849,13 +852,18 @@ class BuildContext(UIReporter):
     def add_pending(
         self,
         resource: 'Resource',
-        source_dependencies: Optional[set['Resource']] = None
+        source_dependencies: Optional[set['Resource']] = None,
+        before: Optional['Resource'] = None,
     ) -> None:
         """Add a Resource to the pending work queue
 
         Args:
             resource: The Resource to add to pending queue
             source_dependencies: Optional set of Resources this depends on (partition dependencies)
+            before: Pending resource to insert the new one before, rather
+                than at the end. The queue keeps the order sources are
+                analysed in: a generator turning a source into others
+                inserts them at its place.
 
         Note:
             - Increments modification serial
@@ -870,6 +878,11 @@ class BuildContext(UIReporter):
 
         # Add new resource
         self._pending[path] = resource
+        if before is not None and before.path.resolve() in self._pending:
+            anchor = before.path.resolve()
+            items = list(self._pending.items())
+            items.insert([p for p, _ in items].index(anchor), items.pop())
+            self._pending = dict(items)
         self._pending_modification_serial += 1
 
         # Update dependency tracking
@@ -1173,6 +1186,20 @@ class BuildContext(UIReporter):
             if resource.typology == ResourceTypology.OUTPUT and not resource.depends_on:
                 unsatisfied.append(resource)
         return unsatisfied
+
+    def generated_sources_register(self, partition_name: str, resources: list) -> None:
+        """Register the HDL a dispatcher generates for a partition
+
+        A partition whose sources are a description, which a plugin turns
+        into HDL, is not built from its sources. Flows that resolve
+        partitions apart from the pending queue, such as the reference
+        modules of a DFX platform, look up what to build here.
+
+        Args:
+            partition_name: "library.partition"
+            resources: Generated resources, in analysis order
+        """
+        self.generated_sources.setdefault(partition_name, []).extend(resources)
 
     def source_resource_get(self, partition_name: str, source_file,
                             types_with_library: set[str]) -> 'Resource':
