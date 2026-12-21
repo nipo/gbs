@@ -176,12 +176,17 @@ class VivadoDfxPlatformDispatcher(_DfxDispatcher):
     def _reference_sources(self, partition: str) -> list[Resource]:
         """Sources of a reference module and its dependencies"""
         fileset = self.context.dfx_filesets[partition]
-        resources = [
-            self.context.source_resource_get(
-                name, source, self.context.plan.types_with_library)
-            for name in fileset.partitions
-            for source in fileset.sources.get(name, [])
-        ]
+        resources = []
+        for name in fileset.partitions:
+            generated = self.context.generated_sources.get(name)
+            if generated:
+                # Built from a description: what a plugin generated from it
+                resources.extend(r for r in generated if r not in resources)
+                continue
+            resources.extend(
+                self.context.source_resource_get(
+                    name, source, self.context.plan.types_with_library)
+                for source in fileset.sources.get(name, []))
         self._types_check(f"the reference module of partition '{partition}'",
                           resources, MODULE_INPUT_TYPES)
         return resources
@@ -200,7 +205,6 @@ class VivadoDfxPlatformDispatcher(_DfxDispatcher):
 
         module_synths = []
         for cell in self.cells:
-            reference = self.partitions[cell.name]["reference"]
             stage = f"reference_{cell.name}"
             synth = self._resource(stage, "synth.dcp", MODULE_SYNTH, cell.name)
             constraints = [
@@ -208,7 +212,7 @@ class VivadoDfxPlatformDispatcher(_DfxDispatcher):
                                           typology=ResourceTypology.SOURCE)
                 for c in self.partitions[cell.name]["constraints"]]
             task = ModuleSynthesis(
-                self, self._session(stage), part, cell.name, reference.split(".", 1)[0],
+                self, self._session(stage), part, cell.name,
                 sources=self._reference_sources(cell.name), constraints=constraints,
                 inputs=list(interfaces[cell.name].values()), outputs=[synth])
             self.attach_definition_dependencies(task)
@@ -233,8 +237,12 @@ class VivadoDfxPlatformDispatcher(_DfxDispatcher):
 
         reference = outputs["vivado-checkpoint"]
         package = self._resource("package", "platform.zip", PLATFORM_TYPE)
+        # Registered by the project, as a build definition or a source
+        descriptions = {
+            cell.name: self.context.get_resource(Path(self.partitions[cell.name]["file"]))
+            for cell in self.cells if self.partitions[cell.name].get("file")}
         PlatformPackage(
-            self, part, self.context.get_topcell(), self.cells,
+            self, part, self.context.get_topcell(), self.cells, descriptions,
             inputs=[static_routed, version, reference,
                     *(r for i in interfaces.values() for r in i.values())],
             outputs=[package])
@@ -313,9 +321,8 @@ class VivadoDfxModuleDispatcher(_DfxDispatcher):
         version = self._resource("synthesis", "vivado_version.txt", VIVADO_VERSION)
         self.synthesis = ModuleSynthesis(
             self, self._session("synthesis"), part, "module",
-            self.context.get_topcell_library() or "work",
             sources=[], constraints=[], inputs=interface, outputs=[synth, version],
-            topcell=self.context.get_topcell(), consume=True)
+            consume=True)
         self.attach_definition_dependencies(self.synthesis)
 
         outputs = self._implementation_outputs("implementation")
