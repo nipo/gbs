@@ -1174,6 +1174,51 @@ class BuildContext(UIReporter):
                 unsatisfied.append(resource)
         return unsatisfied
 
+    def source_resource_get(self, partition_name: str, source_file,
+                            types_with_library: set[str]) -> 'Resource':
+        """Resource of a source file, left out of the pending queue
+
+        Args:
+            partition_name: Partition of the file, "library.partition"
+            source_file: SourceFile to get the resource of
+            types_with_library: File types that require library
+                classification, as for populate_pending()
+        """
+        from .task import ResourceTypology
+
+        # Map language to file type
+        file_type = source_file.file_type
+        if source_file.variant:
+            file_type = f"{file_type}_{source_file.variant}"
+
+        # Determine if this file should be associated with a library
+        # Only types declared by passes as requiring library classification get library assignment
+        # This allows constraint/config files (PCF, LPF, CST, etc.) to be excluded automatically
+        lib_name = partition_name.split('.', 1)[0]
+        use_library = lib_name if file_type in types_with_library else None
+
+        res = self.get_resource(
+            source_file.path,
+            file_type=file_type,
+            library=use_library,
+            typology=ResourceTypology.SOURCE,
+            generated_by=None,
+            directory=source_file.path.is_dir(),
+        )
+
+        # Carry compile include directories the repository attached to
+        # this source into the resource metadata, where the compiling
+        # backend reads them. Resources are singletons by path, so
+        # extend rather than overwrite to stay order-stable if the same
+        # source is contributed twice.
+        if source_file.include_dirs:
+            existing = res.metadata.setdefault("include_dirs", [])
+            for d in source_file.include_dirs:
+                if d not in existing:
+                    existing.append(d)
+
+        return res
+
     def populate_pending(self, build_set, types_with_library: set[str]):
         """Populate pending work queue from resolved build set
 
@@ -1185,9 +1230,7 @@ class BuildContext(UIReporter):
         Returns:
             Number of resources added to pending queue
         """
-        from .task import ResourceTypology
-
-        # First pass: create all Resources and add to pending queue
+        # First pass: create all Resources
         partition_to_resources: dict[str, list['Resource']] = {}
 
         # Iterate over partitions in the resolved build set
@@ -1195,42 +1238,9 @@ class BuildContext(UIReporter):
             files = build_set.sources.get(partition_name, [])
             partition_to_resources[partition_name] = []
 
-            # Extract library name from partition name (format: "library.partition")
-            lib_name = partition_name.split('.', 1)[0]
-
             for source_file in files:
-                # Map language to file type
-                file_type = source_file.file_type
-                if source_file.variant:
-                    file_type = f"{file_type}_{source_file.variant}"
-
-                # Determine if this file should be associated with a library
-                # Only types declared by passes as requiring library classification get library assignment
-                # This allows constraint/config files (PCF, LPF, CST, etc.) to be excluded automatically
-                use_library = lib_name if file_type in types_with_library else None
-
-                # Create Resource with SOURCE typology
-                res = self.get_resource(
-                    source_file.path,
-                    file_type=file_type,
-                    library=use_library,
-                    typology=ResourceTypology.SOURCE,
-                    generated_by=None,
-                    directory=source_file.path.is_dir(),
-                )
-
-                # Carry compile include directories the repository attached to
-                # this source into the resource metadata, where the compiling
-                # backend reads them. Resources are singletons by path, so
-                # extend rather than overwrite to stay order-stable if the same
-                # source is contributed twice.
-                if source_file.include_dirs:
-                    existing = res.metadata.setdefault("include_dirs", [])
-                    for d in source_file.include_dirs:
-                        if d not in existing:
-                            existing.append(d)
-
-                partition_to_resources[partition_name].append(res)
+                partition_to_resources[partition_name].append(
+                    self.source_resource_get(partition_name, source_file, types_with_library))
 
         # Second pass: compute source dependencies based on partition dependencies
         # and add resources to pending queue

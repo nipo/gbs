@@ -452,6 +452,7 @@ class Project(UIReporter):
                 project = self,
                 plan = plan,
                 source_fileset = source_fileset,
+                dfx_filesets = self.__dfx_filesets(plan, source_fileset),
             )
 
             await realization.dispatch()
@@ -465,6 +466,49 @@ class Project(UIReporter):
 
         if cache is not None:
             self.__realizations = cache
+
+    def __dfx_filesets(self, plan: 'BuildPlan',
+                       static: SourceFileSet) -> dict[str, SourceFileSet]:
+        """Resolve the sources of the reference modules of a DFX platform
+
+        Each module is resolved on its own, dependencies included: they
+        usually define the same entities, and must not meet in one
+        synthesis run.
+
+        Args:
+            plan: Plan of an output group
+            static: Resolved sources of the static design
+
+        Returns:
+            Partition name to the sources of its reference module, empty
+            for a group that is no DFX platform
+
+        Raises:
+            PlanningError: If a reference module is part of the static design.
+        """
+        from ..planner.planner import PlanningError
+        from ..repository.model import Partition
+        from ..repository.resolver import DependencyResolver
+        from .dfx import DfxPlatform
+
+        dfx = plan.output_group.dfx
+        if not isinstance(dfx, DfxPlatform):
+            return {}
+
+        filesets = {}
+        for partition in dfx.partitions:
+            if partition.reference in static.partitions:
+                raise PlanningError(
+                    f"Output group '{plan.output_group.name}': the static design depends "
+                    f"on '{partition.reference}', the reference module of DFX partition "
+                    f"'{partition.name}'. Remove it from the dependencies of the root "
+                    f"partition, so that '{partition.instance}' is a black box."
+                )
+            root = Partition(name=f"{self.root_library_name}.dfx_{partition.name}",
+                             deps={partition.reference})
+            filesets[partition.name] = DependencyResolver(
+                plan.repositories, plan.filter_vars).resolve([root])
+        return filesets
 
     def __select_output_groups(
         self,
@@ -692,7 +736,8 @@ class PlanRealization:
     def __init__(self,
                  project: Project,
                  plan: 'BuildPlan',
-                 source_fileset: SourceFileSet):
+                 source_fileset: SourceFileSet,
+                 dfx_filesets: Optional[dict[str, SourceFileSet]] = None):
         plugin_registry = get_plugin_registry()
         backends = plugin_registry.get_all_backends()
         backend_names = plugin_registry.list_backends()
@@ -716,6 +761,7 @@ class PlanRealization:
 
         self.build_ctx.plan = plan
         self.build_ctx.source_fileset = source_fileset
+        self.build_ctx.dfx_filesets = dfx_filesets or {}
 
         num_files = len(self.source_fileset.get_all_files())
         # Extract unique library names from partition names (library.partition format)

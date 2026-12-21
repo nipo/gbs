@@ -168,6 +168,7 @@ def load_project(path: Path):
         LoadError: If file cannot be loaded or is invalid
     """
     # Import here to avoid circular dependency
+    from ..project.dfx import DfxConfig, DfxError
     from ..project.model import ProjectModel as Project, OutputGroup, OutputFile
 
     logger.debug(f"Loading project from {path}")
@@ -278,6 +279,13 @@ def load_project(path: Path):
                 raise LoadError(f"Output group '{og_name}': 'simulation.success_regex' "
                                 f"is not a valid regular expression: {e}")
 
+        og_dfx = None
+        if "dfx" in og_data:
+            try:
+                og_dfx = DfxConfig.parse(og_data["dfx"], base_path)
+            except DfxError as e:
+                raise LoadError(f"Output group '{og_name}': 'dfx': {e}")
+
         # Parse output files
         og_outputs = []
         outputs_data = og_data.get("outputs", [])
@@ -297,9 +305,20 @@ def load_project(path: Path):
             if not output_path.is_absolute():
                 output_path = base_path / output_path
 
+            output_partition = output_spec.get("dfx_partition")
+            if og_dfx is not None:
+                try:
+                    og_dfx.output_check(output_spec["type"], output_partition)
+                except DfxError as e:
+                    raise LoadError(f"Output group '{og_name}': {e}")
+            elif output_partition is not None:
+                raise LoadError(f"Output in group '{og_name}': 'dfx_partition' needs a "
+                                f"'dfx' section in the group")
+
             output_file = OutputFile(
                 type=output_spec["type"],
-                path=output_path
+                path=output_path,
+                dfx_partition=output_partition
             )
             og_outputs.append(output_file)
 
@@ -330,6 +349,7 @@ def load_project(path: Path):
             target=og_target,
             simulation=og_simulation,
             partition=og_partition,
+            dfx=og_dfx,
             require_passes=og_require_passes,
             exclude_passes=og_exclude_passes,
             require_backends=og_require_backends,
