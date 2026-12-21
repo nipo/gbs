@@ -1,0 +1,4 @@
+name: dfx_blink
+
+libraries:
+  - path: .

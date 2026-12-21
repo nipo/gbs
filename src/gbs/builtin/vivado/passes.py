@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ...protocol import Dispatcher
 from .base import VivadoPassBase
+from .dfx_dispatcher import VivadoDfxModuleDispatcher, VivadoDfxPlatformDispatcher
 from .dispatcher import VivadoDispatcher
 
 
@@ -92,4 +93,37 @@ class VivadoSynthesizePass(VivadoPassBase):
             vhdl_std=vhdl_std,
             target=target,
             vivado_tool=vivado_tool,
+        )]
+
+
+class VivadoDfxPass(VivadoPassBase):
+    """Pass running the Dynamic Function eXchange flow
+
+    Takes the place of VivadoSynthesizePass for the output groups with a
+    `dfx` section. A platform group builds the static design with a
+    reference module in each partition, and packages it (dfx-platform).
+    A module group builds partial bitstreams on such a package.
+    """
+    name = "vivado-dfx"
+    # All the types of the flat flow, as the planner asks for those of
+    # every loaded repository. The dispatcher rejects the sources the
+    # flow has no support for.
+    input_types = VivadoSynthesizePass.input_types | {"dfx-platform"}
+    output_types = VivadoSynthesizePass.output_types | {"partial-bitstream", "dfx-platform"}
+
+    runs_pnr = True
+    implements_dfx = True
+
+    def dispatchers(self, context) -> list[Dispatcher]:
+        dfx = self.config["dfx"]
+        if "platform" in dfx:
+            cls, kwargs = VivadoDfxPlatformDispatcher, {"platform": dfx["platform"]}
+        else:
+            cls, kwargs = VivadoDfxModuleDispatcher, {"module": dfx["module"]}
+        return [cls(
+            context=context,
+            **kwargs,
+            vhdl_std=self.config.get("vhdl_standard", "1993"),
+            target=self.config.get("target", {}),
+            vivado_tool=self.resolve_tool_identifier("vivado"),
         )]

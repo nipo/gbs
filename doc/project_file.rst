@@ -285,6 +285,37 @@ backend's config automatically.
 
 These variables are used to evaluate conditional groups in partitions.
 
+output[].dfx
+~~~~~~~~~~~~
+
+Optional. Builds part of a design that is reconfigured at run time. A platform
+group describes its reconfigurable partitions and builds the static design; a
+module group builds a module for a partition of a platform:
+
+.. code-block:: yaml
+
+   output:
+     - name: platform
+       dfx:
+         partitions:
+           accelerator:
+             instance: shell/accel
+             region: [SLICE_X38Y60:SLICE_X47Y119]
+             reference: mylib.rm_adder
+       outputs:
+         - {type: dfx-platform, path: platform/platform.zip}
+         - {type: bitstream, path: full_adder.bit}
+
+     - name: subtractor
+       dfx:
+         partition: accelerator
+       outputs:
+         - {type: partial-bitstream, path: subtractor_partial.bit}
+
+In a platform with several partitions, ``dfx_partition`` tells which one a
+``partial-bitstream`` output is for. The :doc:`Vivado backend <backends/vivado>`
+supports this section, see :doc:`backends/vivado_dfx`.
+
 output[].simulation
 ~~~~~~~~~~~~~~~~~~~
 

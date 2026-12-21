@@ -28,6 +28,7 @@ FPGA Synthesis
    ise
    quartus
    vivado
+   vivado_dfx
    yosys
    nextpnr
 
