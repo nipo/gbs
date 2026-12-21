@@ -1,0 +1,5 @@
+# Interface of the reconfigurable cell, for the static design and modules
+sources:
+  - file_type: vhdl
+    files:
+      - slot.pkg.vhd

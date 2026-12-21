@@ -1,0 +1,6 @@
+deps:
+  - dfx_blink.slot
+sources:
+  - file_type: vhdl
+    files:
+      - slow.vhd

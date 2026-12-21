@@ -6,7 +6,7 @@ from pathlib import Path
 
 from ...base import BaseBackend
 from ...base import BasePass
-from .passes import VivadoSynthesizePass
+from .passes import VivadoDfxPass, VivadoSynthesizePass
 
 
 class VivadoBackend(BaseBackend):
@@ -41,6 +41,11 @@ class VivadoBackend(BaseBackend):
             List of Pass instances that can help produce the outputs
         """
         passes = []
+
+        if config.get("dfx"):
+            if VivadoDfxPass.output_types & set(output_types):
+                passes.append(VivadoDfxPass(config, project_config, gbs_config))
+            return passes
 
         if set(output_types) & set(["vivado-bitstream"]):
             passes.append(VivadoSynthesizePass(config, project_config, gbs_config))

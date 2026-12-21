@@ -1,0 +1,6 @@
+name: dfx_blink
+
+partitions:
+  - slot
+  - slow
+  - fast

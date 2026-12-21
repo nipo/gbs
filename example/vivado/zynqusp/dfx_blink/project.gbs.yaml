@@ -1,0 +1,60 @@
+name: dfx_blink
+
+# Partial reconfiguration: `led_static` always blinks, `led_module` shows
+# the module loaded in the `slot` cell.
+repositories:
+  - path: lib/repository.gbs.yaml
+    loader: yaml
+
+root:
+  # Static design, `slot` left as a black box
+  - name: top
+    deps:
+      - dfx_blink.slot
+    sources:
+      - file_type: vhdl
+        files:
+          - boundary.vhd
+      - file_type: xilinx-xdc
+        files:
+          - pinout.xdc
+
+  # Fast blinker, built on the platform package
+  - name: fast
+    deps:
+      - dfx_blink.fast
+    sources:
+      - file_type: dfx-platform
+        files:
+          - platform/platform.zip
+
+output:
+  # Built once: the static design, with the slow blinker in place
+  - name: platform
+    partition: top
+    topcell: boundary
+    target:
+      part: xczu2eg-sfvc784-1-i
+    dfx:
+      partitions:
+        blinker:
+          instance: slot
+          region:
+            - SLICE_X38Y60:SLICE_X47Y119
+          reference: dfx_blink.slow
+    outputs:
+      - {type: dfx-platform, path: platform/platform.zip}
+      - {type: bitstream, path: full_slow.bit}
+      - {type: partial-bitstream, path: slow_partial.bit}
+
+  # Built for each module
+  - name: fast
+    partition: fast
+    topcell: blinker
+    target:
+      part: xczu2eg-sfvc784-1-i
+    dfx:
+      partition: blinker
+    outputs:
+      - {type: partial-bitstream, path: fast_partial.bit}
+      - {type: bitstream, path: full_fast.bit}
