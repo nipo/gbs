@@ -60,6 +60,10 @@ build needs neither the sources nor the constraints of the static design.
        outputs:
          - {type: partial-bitstream, path: subtractor_partial.bit}
 
+This project file shows both builds together. In practice the module builds
+usually live in project files of their own, which only need the platform
+package, see `Building Modules on Their Own`_.
+
 As in any project, an output of one group that is the source of another is
 built first.
 
@@ -79,6 +83,36 @@ reconfigurable partition:
 - ``constraints`` (optional): extra XDC files for the synthesis of the
   reference module. Clocks do not belong here: gbs reads the clocks that reach
   the cell from the static design.
+- ``file`` (optional): a YAML file describing the partition, see below.
+
+What describes the partition rather than its use in the design may be kept in
+a file of its own, to track it in git and share it as a source. For now this
+is the ``region``:
+
+.. code-block:: yaml
+
+   # accelerator.dfx.yaml
+   region:
+     - SLICE_X38Y60:SLICE_X47Y119
+     - DSP48E2_X3Y24:DSP48E2_X4Y47
+
+.. code-block:: yaml
+
+   partitions:
+     accelerator:
+       instance: shell/accel
+       file: accelerator.dfx.yaml
+       reference: mylib.rm_adder
+
+The path is relative to the project file. A key may be in the file or in the
+project, not both. Changing the file rebuilds the platform, as changing the
+project file does.
+
+The file may also have an ``interface``, which gbs leaves to plugins. The NSL
+plugin generates the logic around the partition from it (decoupler, control
+registers, conversion to the flat ports of the black box), see `Generated
+Boundary`_. The file is in the platform package, so that module builds have it
+too.
 
 Outputs:
 
@@ -98,8 +132,9 @@ Modules
 
 The ``dfx`` section of a module has ``partition``, the name of the partition of
 the platform. The root partition of the group has the sources of the module,
-and the platform package, of type ``dfx-platform``. The topcell is the entity
-of the partition. XDC files of the root partition are read for the synthesis
+and the platform package, of type ``dfx-platform``. The module is synthesized
+with the entity of the partition as top, whatever the topcell of the group:
+that entity may be a wrapper a plugin generates around the module. XDC files of the root partition are read for the synthesis
 of the module, out of context.
 
 Outputs:
@@ -114,16 +149,108 @@ stops with a message saying what differs:
 
 - the part of the group and that of the platform
 - the partition name
-- the topcell and the entity of the partition
 - the Vivado version, as checkpoints only open in the version that wrote them
 - the ports of the synthesized module and those of the partition
 
 ``pr_verify`` then compares the result with the platform implementation.
 
+Generated Boundary
+------------------
+
+Writing the boundary of a partition by hand is described below. Instead, with
+the NSL gbs plugin, a description of its interface makes it:
+
+.. code-block:: yaml
+
+   # accelerator.dfx.yaml
+   region:
+     - SLICE_X38Y60:SLICE_X47Y119
+   interface:
+     library: mylib           # library of the modules
+     entity: accel_rp         # black box
+     module: accel_module     # what every module implements, NSL records
+     ports:
+       in:  {type: axi4-stream, direction: in, bytes: 3, last: true}
+       out: {type: axi4-stream, direction: out, bytes: 3, last: true}
+
+The file is declared as a repository with the ``nsl-dfx-partition`` loader,
+which gives partitions ``mylib.accel_rp_shell``, for the static design, and
+``mylib.accel_rp``, for module builds:
+
+- The static design instantiates entity ``accel_rp_shell``, which has an
+  AXI4-Lite control port and the ports of the module. The ``instance`` of the
+  partition is that of the shell, followed by ``/rp``.
+- Module partitions depend on ``mylib.accel_rp`` and define entity
+  ``accel_module``, with NSL record ports.
+- A module project may load the platform package with the same loader instead
+  of the description file. The package is then a source of
+  ``mylib.accel_rp``, and need not be listed again.
+
+The control registers are a decouple bit, compatible with the Linux
+``xlnx,pr-decoupler`` driver, and the platform ID: gbs writes the USERID of
+the platform as ``USR_ACCESS`` of the bitstreams, which the shell reads back.
+Comparing it with the ``UserID`` of a partial bitstream before loading it
+tells whether they fit. The plugin documentation has the details.
+
+Plugins
+~~~~~~~
+
+A plugin generating the HDL of a partition from a description registers the
+resources with ``BuildContext.generated_sources_register()``. The reference
+modules of a platform are resolved apart from the static design, and take the
+registered resources in place of the description.
+
+Building Modules on Their Own
+-----------------------------
+
+The platform is built once; modules are built many times, often by other
+people, in other repositories. A module build only needs:
+
+- the platform package (``platform.zip``), copied or referenced by path
+- the sources of the module and of what they depend on
+- the part, the partition name and the entity of the partition
+
+A module project then has a single root partition and a single output group:
+
+.. code-block:: yaml
+
+   # modules/subtractor/project.gbs.yaml
+   name: subtractor
+
+   repositories:
+     - path: ../../lib/repository.gbs.yaml   # module sources, accel_rp_pkg
+       loader: yaml
+
+   root:
+     name: subtractor
+     deps:
+       - mylib.rm_subtractor
+     sources:
+       - file_type: dfx-platform
+         files: [../../platform/platform.zip]
+
+   output:
+     - name: subtractor
+       topcell: accel_rp
+       target:
+         part: xczu2eg-sfvc784-1-i
+       dfx:
+         partition: accelerator
+       outputs:
+         - {type: partial-bitstream, path: subtractor_partial.bit}
+
+``gbs project build`` there builds the module only: the platform package is a
+plain source, never rebuilt from this project. When the platform changes, build
+it again in its own project, then the modules, which notice that their package
+changed. To split the example of the top of this page, move the ``subtractor``
+root partition and output group to such a file, and keep the ``top`` root
+partition and the ``platform`` output group where they are.
+
 Writing the Design
 ------------------
 
-Reconfigurable cells have to be black boxes in the static design:
+Without a generated boundary, reconfigurable cells have to be black boxes in
+the static design:
 
 1. Declare a component for each in a package, and instantiate the component. Do
    not use direct entity instantiation, which needs the entity.

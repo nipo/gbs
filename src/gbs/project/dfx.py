@@ -15,6 +15,17 @@ implemented with:
           region: ["SLICE_X38Y60:SLICE_X47Y119"]
           reference: mylib.rm_adder
 
+What describes the partition itself rather than its use in a design,
+the region for now, may be in a YAML file of its own, given as `file`,
+so that it is tracked and shared as a source:
+
+    dfx:
+      partitions:
+        accelerator:
+          instance: shell/accel
+          file: accelerator.dfx.yaml
+          reference: mylib.rm_adder
+
 Its output of type `dfx-platform` packages what is needed to build more
 modules later, without the sources of the static design.
 
@@ -67,18 +78,54 @@ class DfxPartition:
         reference: gbs partition (library.partition) of the module the
             static design is implemented with
         constraints: Extra XDC files for the synthesis of the reference
+        file: Partition description file the region was read from
     """
     name: str
     instance: str
     region: list[str]
     reference: str
     constraints: list[Path] = field(default_factory=list)
+    file: Optional[Path] = None
 
     _INSTANCE = re.compile(r"[^\s{}\\\"$;]+")
     _SITE = r"[A-Z][A-Z0-9_]*_X\d+Y\d+"
     _RANGE = re.compile(rf"{_SITE}(:{_SITE})?")
     _SOURCE = re.compile(r"[^\s.]+\.[^\s.]+")
-    _KEYS = {"instance", "region", "reference", "constraints"}
+    _KEYS = {"instance", "region", "reference", "constraints", "file"}
+    # Keys a partition description file may have. gbs reads the region;
+    # the interface is left to plugins, which may generate the units
+    # around the partition from it.
+    _FILE_KEYS = {"region", "interface"}
+
+    @classmethod
+    def _file_read(cls, where: str, data: dict, base_path: Path) -> tuple[dict, Optional[Path]]:
+        """Merge the keys of the description file of a partition"""
+        name = data.get("file")
+        if name is None:
+            return data, None
+        if not isinstance(name, str):
+            raise DfxError(f"{where}: 'file' must be the path of a YAML file")
+        path = (base_path / name).resolve()
+        try:
+            import yaml
+            content = yaml.safe_load(path.read_text())
+        except OSError as e:
+            raise DfxError(f"{where}: cannot read {path}: {e.strerror}")
+        except yaml.YAMLError as e:
+            raise DfxError(f"{where}: {path} is not valid YAML: {e}")
+        if not isinstance(content, dict):
+            raise DfxError(f"{where}: {path} must be a mapping")
+        unknown = set(content) - cls._FILE_KEYS
+        if unknown:
+            raise DfxError(f"{where}: {path}: unknown keys: "
+                           f"{', '.join(sorted(map(str, unknown)))}")
+        both = set(content) & set(data)
+        if both:
+            raise DfxError(f"{where}: {', '.join(sorted(both))} given both in the project "
+                           f"and in {path}")
+        merged = {k: v for k, v in data.items() if k != "file"}
+        merged.update({k: v for k, v in content.items() if k != "interface"})
+        return merged, path
 
     @classmethod
     def parse(cls, name: Any, data: Any, base_path: Path) -> "DfxPartition":
@@ -102,6 +149,7 @@ class DfxPartition:
         unknown = set(data) - cls._KEYS
         if unknown:
             raise DfxError(f"{where}: unknown keys: {', '.join(sorted(map(str, unknown)))}")
+        data, file = cls._file_read(where, data, base_path)
         for key in ("instance", "region", "reference"):
             if not data.get(key):
                 raise DfxError(f"{where}: missing '{key}'")
@@ -138,6 +186,7 @@ class DfxPartition:
             region=list(region),
             reference=reference,
             constraints=[(base_path / c).resolve() for c in constraints],
+            file=file,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -146,6 +195,7 @@ class DfxPartition:
             "region": list(self.region),
             "reference": self.reference,
             "constraints": [str(c) for c in self.constraints],
+            **({"file": str(self.file)} if self.file is not None else {}),
         }
 
 
@@ -210,6 +260,10 @@ class DfxPlatform(DfxConfig):
         if len(set(instances)) != len(instances):
             raise DfxError("partitions must have distinct instances")
         return result
+
+    def definition_files(self) -> list[Path]:
+        """Partition description files, which the build depends on"""
+        return [p.file for p in self.partitions if p.file is not None]
 
     def partition_get(self, name: Optional[str]) -> DfxPartition:
         """Partition of a name, the only one for None"""

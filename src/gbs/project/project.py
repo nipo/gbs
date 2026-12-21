@@ -892,6 +892,13 @@ class PlanRealization:
             for p in repo.definition_files:
                 definition_paths.add(p)
 
+        # DFX partition description files, unless they are sources: a
+        # plugin may generate HDL from them, and a path has one typology
+        definition_files = getattr(self.plan.output_group.dfx, "definition_files", None)
+        if definition_files is not None:
+            sources = {r.path for r in self.build_ctx.filter_pending()}
+            definition_paths.update(p for p in definition_files() if p not in sources)
+
         # Register each as a DEFINITION resource
         for path in sorted(definition_paths):
             if path.exists():

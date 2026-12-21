@@ -312,7 +312,8 @@ module group builds a module for a partition of a platform:
        outputs:
          - {type: partial-bitstream, path: subtractor_partial.bit}
 
-In a platform with several partitions, ``dfx_partition`` tells which one a
+A partition may read its region from a YAML file of its own, given as
+``file``. In a platform with several partitions, ``dfx_partition`` tells which one a
 ``partial-bitstream`` output is for. The :doc:`Vivado backend <backends/vivado>`
 supports this section, see :doc:`backends/vivado_dfx`.
 

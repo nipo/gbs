@@ -220,6 +220,64 @@ def test_parse_errors(data, message):
         DfxConfig.parse(data, Path("/base"))
 
 
+def test_parse_description_file(tmp_path):
+    (tmp_path / "dfx").mkdir()
+    (tmp_path / "dfx" / "slot.yaml").write_text("region: [SLICE_X0Y0:SLICE_X9Y59]\n")
+
+    dfx = DfxConfig.parse(partition(region=None, file="dfx/slot.yaml"), tmp_path)
+
+    slot, = dfx.partitions
+    assert slot.region == ["SLICE_X0Y0:SLICE_X9Y59"]
+    assert dfx.definition_files() == [tmp_path / "dfx" / "slot.yaml"]
+    assert dfx.to_dict()["platform"]["partitions"]["slot"]["file"] == str(
+        tmp_path / "dfx" / "slot.yaml")
+
+
+@pytest.mark.parametrize("content, data, message", [
+    (None, dict(region=None), "cannot read .*slot.yaml"),
+    ("region: [a", dict(region=None), "not valid YAML"),
+    ("- SLICE_X0Y0", dict(region=None), "must be a mapping"),
+    ("region: [SLICE_X0Y0]\ninstance: x", dict(region=None), "unknown keys: instance"),
+    ("region: [SLICE_X0Y0]", {}, "region given both in the project and in"),
+    ("{}", dict(region=None), "missing 'region'"),
+    ("region: [nowhere]", dict(region=None), "invalid region 'nowhere'"),
+])
+def test_description_file_errors(tmp_path, content, data, message):
+    if content is not None:
+        (tmp_path / "slot.yaml").write_text(content)
+
+    with pytest.raises(DfxError, match=message):
+        DfxConfig.parse(partition(file="slot.yaml", **data), tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_description_file_is_a_build_definition(tmp_path):
+    def edit(s):
+        return s.replace(
+            'region: ["SLICE_X0Y0:SLICE_X9Y59", "RAMB36_X0Y0:RAMB36_X0Y11"]',
+            "file: slot.dfx.yaml")
+    (tmp_path / "slot.dfx.yaml").write_text(
+        "region: [SLICE_X0Y0:SLICE_X9Y59, RAMB36_X0Y0:RAMB36_X0Y11]\n")
+
+    realization = await dispatch(tmp_path, edit=edit)
+
+    impl = tasks_of(realization)["dfx_platform_impl"]
+    slot, other = impl.cells
+    assert slot.region == ("SLICE_X0Y0:SLICE_X9Y59", "RAMB36_X0Y0:RAMB36_X0Y11")
+    definitions = [r.path for r in realization.build_ctx.filter_pending()
+                   if r.file_type == "build-definition"]
+    assert tmp_path / "slot.dfx.yaml" in definitions
+
+
+def test_description_file_interface_is_left_to_plugins(tmp_path):
+    (tmp_path / "slot.yaml").write_text(
+        "region: [SLICE_X0Y0:SLICE_X9Y59]\ninterface: {anything: 1}\n")
+
+    dfx = DfxConfig.parse(partition(region=None, file="slot.yaml"), tmp_path)
+
+    assert "interface" not in dfx.to_dict()["platform"]["partitions"]["slot"]
+
+
 def test_partitions_need_distinct_instances():
     data = partition()
     data["partitions"]["other"] = dict(data["partitions"]["slot"])
@@ -467,7 +525,8 @@ async def test_reference_synthesis(tmp_path):
     extra = position(commands, "extra.xdc")
     assert commands[clocks].startswith("read_xdc {-mode} {out_of_context}")
     assert clocks < extra < position(commands, "synth_design")
-    assert "set_property {top_lib} {demo} $source_fileset_obj" in commands
+    # The top may be a wrapper a plugin generated in another library
+    assert not any("top_lib" in c for c in commands)
     assert not any("gbs_dfx_version" in c for c in commands)
 
 
@@ -508,13 +567,6 @@ async def test_module_synthesis(tmp_path):
     assert position(commands, "alpha.xdc") < position(commands, "synth_design")
     assert commands[position(commands, "alpha.xdc")].startswith(
         "read_xdc {-mode} {out_of_context}")
-
-
-@pytest.mark.asyncio
-async def test_module_must_be_the_partition_entity(tmp_path):
-    with pytest.raises(BuildError, match="topcell of the module is 'slot_entity', "
-                                         "the partition takes entity 'other_e'"):
-        await module_synth(tmp_path, entity="other_e")
 
 
 @pytest.mark.asyncio
@@ -604,6 +656,7 @@ async def test_module_bitstream_has_the_platform_userid(tmp_path):
     commands = await run(tmp_path, "dfx_module_bitstream", group="alpha", prepare=prepare)
 
     assert any("{BITSTREAM.CONFIG.USERID} {0x12345678}" in c for c in commands)
+    assert any("{BITSTREAM.CONFIG.USR_ACCESS} {0x12345678}" in c for c in commands)
     assert "{-cell} {shell/slot}" in commands[position(commands, "partial.bit")]
     assert not any("-no_partial_bitfile" in c for c in commands)
 
@@ -620,9 +673,11 @@ def test_userid_tells_static_designs_apart(tmp_path):
 
 # --- Platform package -----------------------------------------------------------
 
-async def package_build(tmp_path):
-    task = tasks_of(await dispatch(tmp_path))["dfx_platform_package"]
+async def package_build(tmp_path, **kwargs):
+    task = tasks_of(await dispatch(tmp_path, **kwargs))["dfx_platform_package"]
     for resource in task.inputs:
+        if resource.file_type == "build-definition":
+            continue
         file_put(resource.path, b"version 2025.1.1\n" if resource.file_type
                  == dfx_task.VIVADO_VERSION else f"<{resource.path.name}>")
     for name in "slot", "other":
@@ -632,6 +687,22 @@ async def package_build(tmp_path):
     await task.work()
     package, = task.outputs
     return package.path
+
+
+@pytest.mark.asyncio
+async def test_package_has_the_description_files(tmp_path):
+    def edit(s):
+        return s.replace(
+            'region: ["SLICE_X0Y0:SLICE_X9Y59", "RAMB36_X0Y0:RAMB36_X0Y11"]',
+            "file: slot.dfx.yaml")
+    description = "region: [SLICE_X0Y0:SLICE_X9Y59]\ninterface: {}\n"
+    (tmp_path / "slot.dfx.yaml").write_text(description)
+
+    path = await package_build(tmp_path, edit=edit)
+
+    with zipfile.ZipFile(path) as zf:
+        assert zf.read("slot/description.yaml").decode() == description
+        assert "other/description.yaml" not in zf.namelist()
 
 
 @pytest.mark.asyncio
@@ -698,6 +769,29 @@ async def test_unpack_rejects_other_files(tmp_path):
 
     with pytest.raises(BuildError, match="no valid DFX platform package"):
         await task.work()
+
+
+# --- Generated sources -----------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_reference_takes_generated_sources(tmp_path, monkeypatch):
+    """A partition built from a description is replaced by what a plugin
+    generated from it"""
+    from gbs.project import project as project_module
+    generated = tmp_path / "gen" / "wrapper.vhd"
+    original = project_module.PlanRealization.__init__
+
+    def init(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        resource = self.build_ctx.get_resource(generated, file_type="vhdl", library="demo")
+        self.build_ctx.generated_sources_register("demo.common", [resource])
+
+    monkeypatch.setattr(project_module.PlanRealization, "__init__", init)
+
+    tasks = tasks_of(await dispatch(tmp_path))
+
+    assert names(tasks["dfx_slot_synth"].inputs) == ["wrapper.vhd", "zeta.vhd"]
+    assert names(tasks["dfx_other_synth"].inputs) == ["beta.vhd"]
 
 
 # --- Generated constraints -----------------------------------------------------

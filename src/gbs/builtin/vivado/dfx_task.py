@@ -58,6 +58,8 @@ PLATFORM_FORMAT = 1
 PACKAGE_STATIC = "static_routed.dcp"
 PACKAGE_REFERENCE = "reference.dcp"
 PACKAGE_MANIFEST = "manifest.json"
+# Description file of a partition, when it has one
+PACKAGE_DESCRIPTION = "description.yaml"
 INTERFACE_FILES = {
     INTERFACE_ENTITY: "entity.txt",
     INTERFACE_CLOCKS: "clocks.xdc",
@@ -288,22 +290,21 @@ class ModuleSynthesis(_SessionOwner, ProjectCommand):
     """Synthesize a reconfigurable module out of context
 
     The sources are those of the module only, so each module may have
-    its own version of the entity.
+    its own version of the entity. The top is the entity of the
+    partition, which a plugin may generate around the module.
 
-    For a module built on a platform package, the topcell must be the
-    entity of the partition, the Vivado version that of the platform, and
-    the ports of the result those of the partition.
+    For a module built on a platform package, the Vivado version must be
+    that of the platform. In any case, the ports of the result must be
+    those of the partition.
     """
 
-    def __init__(self, dispatcher, session, part: str, name: str, library: str | None,
+    def __init__(self, dispatcher, session, part: str, name: str,
                  sources: list, constraints: list, inputs: list, outputs: list,
-                 topcell: str | None = None, consume: bool = False):
+                 consume: bool = False):
         super().__init__(dispatcher=dispatcher, name=f"dfx_{name}_synth", session=session,
                          inputs=[], outputs=outputs,
                          description=f"Vivado DFX synthesis of {name}")
         self.part = part
-        self.library = library
-        self.topcell = topcell
         self.sources = sources
         self.constraints = constraints
         # A platform build shares sources with its static design: leave
@@ -313,11 +314,7 @@ class ModuleSynthesis(_SessionOwner, ProjectCommand):
         for resource in [*constraints, *inputs]:
             self.add_input(resource, consume=consume and resource in constraints)
 
-    def _platform_checks(self, entity: str) -> None:
-        if self.topcell is not None and self.topcell != entity:
-            raise BuildError(
-                f"The topcell of the module is '{self.topcell}', the partition takes "
-                f"entity '{entity}'")
+    def _platform_checks(self) -> None:
         manifests = self.inputs_of_type(MANIFEST)
         if manifests:
             platform = Platform.load(manifests[0].path)
@@ -337,12 +334,10 @@ class ModuleSynthesis(_SessionOwner, ProjectCommand):
         if self.outputs_of_type(VIVADO_VERSION):
             await self.step_run("read the Vivado version", "gbs_dfx_version",
                                 str(self.output_path(VIVADO_VERSION)))
-        self._platform_checks(entity)
+        self._platform_checks()
 
         await self.in_memory_project_create()
         await self.sources_add(self.sources, 0.1, 0.1)
-        if self.library is not None:
-            await self.top_set(entity, self.library)
         # Out of context constraints stay out of the checkpoint: once the
         # module is in place, the clocks come from the static design.
         for path in [self.input_path(INTERFACE_CLOCKS), *(c.path for c in self.constraints)]:
@@ -505,9 +500,11 @@ class BitstreamWrite(_SessionOwner, ProjectCommand):
         await self.update_progress(0.0, "Open")
         await self.step_run("open the routed design", "open_checkpoint",
                             str(self.input_path("vivado-checkpoint")))
-        await self.command_run(tcl.Command([
-            "set_property", "BITSTREAM.CONFIG.USERID", self.userid(),
-            tcl.Expansion(["current_design"])]))
+        # Also as USR_ACCESS, which the design can read (USR_ACCESSE2)
+        for property_ in "BITSTREAM.CONFIG.USERID", "BITSTREAM.CONFIG.USR_ACCESS":
+            await self.command_run(tcl.Command([
+                "set_property", property_, self.userid(),
+                tcl.Expansion(["current_design"])]))
         await self.command_run(tcl.Command([
             "set_param", "drc.maxLimitREQP1839and1840", "0"]))
 
@@ -526,12 +523,17 @@ class PlatformPackage(Task):
     """Gather what module builds need from a platform build in a zip"""
 
     def __init__(self, dispatcher, part: str, topcell: str,
-                 cells: list[ReconfigurableCell], inputs: list, outputs: list):
+                 cells: list[ReconfigurableCell], descriptions: dict,
+                 inputs: list, outputs: list):
         super().__init__(dispatcher, "dfx_platform_package", inputs=inputs,
                          outputs=outputs, description="Package the DFX platform")
         self.part = part
         self.topcell = topcell
         self.cells = cells
+        # Partition to the resource of its description file
+        self.descriptions = descriptions
+        for resource in descriptions.values():
+            self.add_input(resource, consume=False)
 
     def _input(self, file_type: str, tag: str | None = None) -> Path:
         resource, = [r for r in self.inputs_of_type(file_type)
@@ -562,6 +564,8 @@ class PlatformPackage(Task):
                 for cell in self.cells:
                     for file_type, filename in INTERFACE_FILES.items():
                         zf.write(self._input(file_type, cell.name), f"{cell.name}/{filename}")
+                for name, resource in self.descriptions.items():
+                    zf.write(resource.path, f"{name}/{PACKAGE_DESCRIPTION}")
         self.info(f"Packaged DFX platform, USERID {manifest['userid']}")
 
 
