@@ -15,8 +15,10 @@ implemented with:
           region: ["SLICE_X38Y60:SLICE_X47Y119"]
           reference: mylib.rm_adder
 
-The instance may be left out of one partition: it is then the black box
-of the static design no other partition names.
+The instance may be left out: the cell is then found in the static design
+among the black boxes no other partition names, by the entity a plugin
+generating it registered (BuildContext.dfx_cell_register()), or as the
+only one.
 
 What describes the partition itself rather than its use in a design,
 the region for now, may be in a YAML file of its own, given as `file`,
@@ -77,8 +79,7 @@ class DfxPartition:
     Attributes:
         name: Partition name, used in reports, file names and outputs
         instance: Cell path below the topcell, as Vivado spells it, or
-            empty for the black box of the static design no other
-            partition names
+            empty to find it in the static design
         region: Device site or clock region ranges reserved for it
         reference: gbs partition (library.partition) of the module the
             static design is implemented with
@@ -265,9 +266,6 @@ class DfxPlatform(DfxConfig):
         instances = [p.instance for p in result.partitions if p.instance]
         if len(set(instances)) != len(instances):
             raise DfxError("partitions must have distinct instances")
-        if len(result.partitions) - len(instances) > 1:
-            raise DfxError("only one partition may leave out its 'instance', the black "
-                           "box no other one names")
         return result
 
     def definition_files(self) -> list[Path]:

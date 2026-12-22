@@ -1,6 +1,7 @@
 """Vivado dispatchers of the Dynamic Function eXchange (DFX) flow"""
 
 from __future__ import annotations
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -191,7 +192,16 @@ class VivadoDfxPlatformDispatcher(_DfxDispatcher):
                           resources, MODULE_INPUT_TYPES)
         return resources
 
+    def _cell_entities(self) -> None:
+        """Entities of the cells, as plugins generating them registered"""
+        cells = getattr(self.context, "dfx_cells", {})
+        files = {name: p.get("file") for name, p in self.partitions.items()}
+        self.cells = [replace(c, entity=cells.get(Path(files[c.name]).resolve(), ""))
+                      if files.get(c.name) else c
+                      for c in self.cells]
+
     def _tasks_create(self) -> None:
+        self._cell_entities()
         part = self.part
         static_synth = self._resource("static", "static_synth.dcp", STATIC_SYNTH)
         interfaces = {
