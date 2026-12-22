@@ -616,9 +616,15 @@ async def test_module_synthesis(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_module_needs_the_vivado_of_the_platform(tmp_path):
-    with pytest.raises(BuildError, match="built with Vivado 2025.1.1, this is Vivado 2024.2"):
-        await module_synth(tmp_path, version="2024.2")
+async def test_module_warns_of_another_vivado(tmp_path, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(dfx_task.ModuleSynthesis, "warning",
+                        lambda self, message: warnings.append(message), raising=False)
+
+    commands = await module_synth(tmp_path, version="2024.2")
+
+    assert any("built with Vivado 2025.1.1, this is Vivado 2024.2" in w for w in warnings)
+    assert any(c.startswith("synth_design") for c in commands)
 
 
 @pytest.mark.asyncio
