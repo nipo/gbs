@@ -46,6 +46,10 @@ MODULE_SYNTH = "vivado-dfx-module-synth"
 INTERFACE_ENTITY = "vivado-dfx-entity"
 INTERFACE_CLOCKS = "vivado-dfx-clocks"
 INTERFACE_PORTS = "vivado-dfx-ports"
+# Cell of a partition in the static design, as found there: a partition
+# without instance is the black box no other partition names
+INTERFACE_INSTANCE = "vivado-dfx-instance"
+INSTANCE_FILE = "instance.txt"
 VIVADO_VERSION = "vivado-dfx-version"
 MANIFEST = "vivado-dfx-manifest"
 VERIFY_REPORT = "vivado-dfx-verify-report"
@@ -70,19 +74,34 @@ INTERFACE_FILES = {
 # the module: the entity, ports and clocks of the hole a module fills
 # are read from the static design.
 DFX_TCL = r"""
-proc gbs_dfx_interface {instance entity_path clocks_path ports_path} {
-  set cell [get_cells -quiet $instance]
-  if {[llength $cell] != 1 || ![get_property IS_BLACKBOX $cell]} {
-    set boxes [get_cells -quiet -hierarchical -filter IS_BLACKBOX]
-    set what [expr {[llength $cell] == 1 ? "is not a black box" : "does not exist"}]
-    catch {send_msg_id {GBS 2-1} ERROR "DFX instance $instance $what in the static design. Black boxes found: [expr {[llength $boxes] ? $boxes : {none}}]"}
-    return
+proc gbs_dfx_interface {partition instance taken instance_path entity_path clocks_path ports_path} {
+  set boxes [get_cells -quiet -hierarchical -filter IS_BLACKBOX]
+  if {$instance eq ""} {
+    set free {}
+    foreach box $boxes {
+      if {[lsearch -exact $taken $box] < 0} { lappend free $box }
+    }
+    if {[llength $free] != 1} {
+      catch {send_msg_id {GBS 2-1} ERROR "DFX partition $partition has no instance, and the static design has [llength $free] black boxes no other partition names: [expr {[llength $free] ? $free : {none}}]. Give its instance."}
+      return
+    }
+    set cell [lindex $free 0]
+  } else {
+    set cell [get_cells -quiet $instance]
+    if {[llength $cell] != 1 || ![get_property IS_BLACKBOX $cell]} {
+      set what [expr {[llength $cell] == 1 ? "is not a black box" : "does not exist"}]
+      catch {send_msg_id {GBS 2-1} ERROR "DFX instance $instance $what in the static design. Black boxes found: [expr {[llength $boxes] ? $boxes : {none}}]"}
+      return
+    }
   }
+  set f [open $instance_path w]
+  puts $f [get_property NAME $cell]
+  close $f
   set f [open $entity_path w]
   puts $f [get_property REF_NAME $cell]
   close $f
   set f [open $clocks_path w]
-  puts $f "# Clocks of the static design at the ports of $instance"
+  puts $f "# Clocks of the static design at the ports of $cell"
   foreach pin [get_pins -of_objects $cell -filter {DIRECTION == IN}] {
     set add ""
     foreach clock [get_clocks -quiet -of_objects $pin] {
@@ -128,6 +147,11 @@ class ReconfigurableCell:
     @property
     def cell(self) -> tcl.Expansion:
         return tcl.Expansion(["get_cells", self.instance])
+
+    def resolved(self, path: Path) -> "ReconfigurableCell":
+        """The cell with the instance static synthesis found, from its
+        instance file"""
+        return ReconfigurableCell(self.name, path.read_text().strip(), self.region)
 
 
 class Platform:
@@ -239,6 +263,12 @@ class _SessionOwner:
                      if tag is None or r.metadata.get("dfx_partition") == tag]
         return resource.path
 
+    def cells_resolve(self) -> None:
+        """Take the instances static synthesis found, given as inputs"""
+        if self.inputs_of_type(INTERFACE_INSTANCE):
+            self.cells = [c.resolved(self.input_path(INTERFACE_INSTANCE, c.name))
+                          for c in self.cells]
+
 
 class StaticSynthesis(_SessionOwner, ProjectCommand):
     """Synthesize the topcell, the reconfigurable cells left as black boxes
@@ -278,10 +308,12 @@ class StaticSynthesis(_SessionOwner, ProjectCommand):
 
         await self.update_progress(0.9, "Interface")
         await self.procedures_load(self.output_path(STATIC_SYNTH).parent)
+        taken = [c.instance for c in self.cells if c.instance]
         for cell in self.cells:
             await self.step_run(
                 f"read the interface of DFX partition {cell.name}", "gbs_dfx_interface",
-                cell.instance,
+                cell.name, cell.instance, " ".join(taken),
+                str(self.output_path(INTERFACE_INSTANCE, cell.name)),
                 *(str(self.output_path(t, cell.name)) for t in INTERFACE_FILES))
         await self.checkpoint_write(self.output_path(STATIC_SYNTH))
 
@@ -395,6 +427,7 @@ class Implementation(_SessionOwner, ReportingCommand):
         return [platform.cell(name) for name in platform.partitions if name not in linked]
 
     async def work_in_session(self) -> None:
+        self.cells_resolve()
         work_dir = self.output_path("vivado-checkpoint").parent
         await self.update_progress(0.0, "Open")
         await self.procedures_load(work_dir)
@@ -497,6 +530,7 @@ class BitstreamWrite(_SessionOwner, ProjectCommand):
         return userid_of(self.input_path(STATIC_ROUTED))
 
     async def work_in_session(self) -> None:
+        self.cells_resolve()
         await self.update_progress(0.0, "Open")
         await self.step_run("open the routed design", "open_checkpoint",
                             str(self.input_path("vivado-checkpoint")))
@@ -541,6 +575,9 @@ class PlatformPackage(Task):
         return resource.path
 
     async def work(self) -> None:
+        if self.inputs_of_type(INTERFACE_INSTANCE):
+            self.cells = [c.resolved(self._input(INTERFACE_INSTANCE, c.name))
+                          for c in self.cells]
         static = self._input(STATIC_ROUTED)
         manifest = {
             "format": PLATFORM_FORMAT,

@@ -73,8 +73,10 @@ Platforms
 The ``dfx`` section of a platform has ``partitions``, which maps a name to each
 reconfigurable partition:
 
-- ``instance``: path of the reconfigurable cell below the topcell, as Vivado
-  writes it (``shell/accel``)
+- ``instance`` (optional for one partition): path of the reconfigurable cell
+  below the topcell, as Vivado writes it (``shell/accel``). Left out, the
+  partition is the black box of the static design no other partition names:
+  gbs finds it after synthesis, and fails if there is none or more than one.
 - ``region``: site or clock region ranges reserved for the modules. They must
   hold the largest module, with every type of site it uses. Full clock region
   height is recommended.
@@ -166,31 +168,46 @@ the NSL gbs plugin, a description of its interface makes it:
    region:
      - SLICE_X38Y60:SLICE_X47Y119
    interface:
-     library: mylib           # library of the modules
-     entity: accel_rp         # black box
+     library: mylib           # library of the generated units
+     entity: accel_rp         # what the static design instantiates
      module: accel_module     # what every module implements, NSL records
+     control: bus             # bus (default), signal or none
      ports:
        in:  {type: axi4-stream, direction: in, bytes: 3, last: true}
        out: {type: axi4-stream, direction: out, bytes: 3, last: true}
 
 The file is declared as a repository with the ``nsl-dfx-partition`` loader,
-which gives partitions ``mylib.accel_rp_shell``, for the static design, and
-``mylib.accel_rp``, for module builds:
+which generates these partitions:
 
-- The static design instantiates entity ``accel_rp_shell``, which has an
-  AXI4-Lite control port and the ports of the module. The ``instance`` of the
-  partition is that of the shell, followed by ``/rp``.
-- Module partitions depend on ``mylib.accel_rp`` and define entity
-  ``accel_module``, with NSL record ports.
-- A module project may load the platform package with the same loader instead
-  of the description file. The package is then a source of
-  ``mylib.accel_rp``, and need not be listed again.
+- ``mylib.accel_rp``: the entity the static design instantiates, with the
+  ports of the module. Inside, the reconfigurable cell ``rm`` and, depending
+  on ``control``, the logic isolating it while it is reconfigured. As the
+  partition is the only black box of the design, its ``instance`` can be left
+  out.
+- ``mylib.accel_rp_rm``: the reconfigurable cell, top of module builds.
+  Module partitions depend on it and define entity ``accel_module``, with
+  NSL record ports.
+- ``mylib.accel_rp_control``: the control registers, an AXI4-Lite slave.
+- ``mylib.accel_rp_pkg``: the components and configuration of the others.
+
+``control`` says where the control registers go:
+
+- ``bus``: inside ``accel_rp``, which has their AXI4-Lite port.
+- ``signal``: ``accel_rp`` has a ``decouple_i`` input and ``decoupled_o``
+  output; the design instantiates ``accel_rp_control`` where it likes and
+  connects them.
+- ``none``: ``accel_rp`` has no isolation logic. The design instantiates
+  ``accel_rp_control`` and makes the partition safe to reconfigure its own
+  way, as when the partition is a unit of a CPU, which software stops using.
+
+``entity`` may name another library (``lib.entity``): the partition then
+takes the place of an entity of that library, such as a unit of a core.
 
 The control registers are a decouple bit, compatible with the Linux
 ``xlnx,pr-decoupler`` driver, and the platform ID: gbs writes the USERID of
-the platform as ``USR_ACCESS`` of the bitstreams, which the shell reads back.
-Comparing it with the ``UserID`` of a partial bitstream before loading it
-tells whether they fit. The plugin documentation has the details.
+the platform as ``USR_ACCESS`` of the bitstreams, which the controller reads
+back. Comparing it with the ``UserID`` of a partial bitstream before loading
+it tells whether they fit. The plugin documentation has the details.
 
 Plugins
 ~~~~~~~

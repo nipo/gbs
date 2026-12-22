@@ -15,6 +15,9 @@ implemented with:
           region: ["SLICE_X38Y60:SLICE_X47Y119"]
           reference: mylib.rm_adder
 
+The instance may be left out of one partition: it is then the black box
+of the static design no other partition names.
+
 What describes the partition itself rather than its use in a design,
 the region for now, may be in a YAML file of its own, given as `file`,
 so that it is tracked and shared as a source:
@@ -73,7 +76,9 @@ class DfxPartition:
 
     Attributes:
         name: Partition name, used in reports, file names and outputs
-        instance: Cell path below the topcell, as Vivado spells it
+        instance: Cell path below the topcell, as Vivado spells it, or
+            empty for the black box of the static design no other
+            partition names
         region: Device site or clock region ranges reserved for it
         reference: gbs partition (library.partition) of the module the
             static design is implemented with
@@ -150,12 +155,13 @@ class DfxPartition:
         if unknown:
             raise DfxError(f"{where}: unknown keys: {', '.join(sorted(map(str, unknown)))}")
         data, file = cls._file_read(where, data, base_path)
-        for key in ("instance", "region", "reference"):
+        for key in ("region", "reference"):
             if not data.get(key):
                 raise DfxError(f"{where}: missing '{key}'")
 
-        instance = data["instance"]
-        if not isinstance(instance, str) or not cls._INSTANCE.fullmatch(instance):
+        instance = data.get("instance", "")
+        if instance != "" and (not isinstance(instance, str)
+                               or not cls._INSTANCE.fullmatch(instance)):
             raise DfxError(f"{where}: 'instance' must be a cell path below the topcell, "
                            f"such as shell/accel")
 
@@ -256,9 +262,12 @@ class DfxPlatform(DfxConfig):
             raise DfxError("'partitions' must be a non-empty mapping")
         result = cls([DfxPartition.parse(name, p, base_path)
                       for name, p in partitions.items()])
-        instances = [p.instance for p in result.partitions]
+        instances = [p.instance for p in result.partitions if p.instance]
         if len(set(instances)) != len(instances):
             raise DfxError("partitions must have distinct instances")
+        if len(result.partitions) - len(instances) > 1:
+            raise DfxError("only one partition may leave out its 'instance', the black "
+                           "box no other one names")
         return result
 
     def definition_files(self) -> list[Path]:
