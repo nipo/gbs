@@ -1,5 +1,6 @@
-"""Tests for interactive session startup failures"""
+"""Tests for interactive session failures"""
 
+import asyncio
 import sys
 
 import pytest
@@ -108,3 +109,105 @@ class TestSessionStartupRetry:
             await session._launch()
         assert "out: transient failure" in info.value.log_tail
         assert self.count.read_text() == "2"
+
+
+class TestSessionCommandFailure:
+    """A tool dying after its first prompt fails the command it runs"""
+
+    SCRIPT = (
+        "import os, subprocess, sys, time\n"
+        "def say(text):\n"
+        "    sys.stdout.write(text); sys.stdout.flush()\n"
+        "say('% ')\n"
+        "for line in sys.stdin:\n"
+        "    cmd = line.strip()\n"
+        "    if cmd == 'exit':\n"
+        "        break\n"
+        "    if cmd == 'crash':\n"
+        "        say('crash banner\\n')\n"
+        "        os.kill(os.getpid(), 9)\n"
+        "    if cmd == 'quit':\n"
+        "        sys.exit(3)\n"
+        "    if cmd == 'orphan':\n"
+        "        subprocess.Popen(['sleep', '30'])\n"
+        "        os._exit(4)\n"
+        "    if cmd == 'mute':\n"
+        "        os.close(2)\n"
+        "        time.sleep(0.3)\n"
+        "    say('ok\\n% ')\n"
+        "    if cmd == 'last':\n"
+        "        os._exit(5)\n"
+    )
+
+    @pytest.fixture(params=[False, True], ids=["pipe", "pty"])
+    def session(self, tmp_path, request):
+        if sys.platform == "win32":
+            pytest.skip("Unix process semantics")
+        return ShellSession(
+            argv=[sys.executable, "-c", self.SCRIPT],
+            cwd=tmp_path,
+            use_pty=request.param,
+        )
+
+    async def failure(self, session, cmd):
+        with pytest.raises(ToolFailure) as info:
+            await asyncio.wait_for(session.execute([cmd]), timeout=20)
+        return info.value
+
+    @pytest.mark.asyncio
+    async def test_killed(self, session):
+        try:
+            await session.execute(["hello"])
+            failure = await self.failure(session, "crash")
+        finally:
+            await session.close()
+        assert failure.returncode == -9
+        assert str(failure) == "Process killed by SIGKILL while running `crash`"
+        assert "out: crash banner" in failure.log_tail
+
+    @pytest.mark.asyncio
+    async def test_exit_code(self, session):
+        try:
+            failure = await self.failure(session, "quit")
+            # The session stays dead for the commands that follow
+            following = await self.failure(session, "hello")
+        finally:
+            await session.close()
+        assert failure.returncode == 3
+        assert str(failure) == "Process exited with code 3 while running `quit`"
+        assert following.returncode == 3
+
+    @pytest.mark.asyncio
+    async def test_descendant_holding_output(self, session):
+        try:
+            failure = await self.failure(session, "orphan")
+        finally:
+            await session.close()
+        assert failure.returncode == 4
+
+    @pytest.mark.asyncio
+    async def test_death_between_commands(self, session):
+        try:
+            await session.execute(["last"])
+            await session._process.wait()
+            await asyncio.sleep(0.2)
+            failure = await self.failure(session, "hello")
+        finally:
+            await session.close()
+        assert failure.returncode == 5
+
+    @pytest.mark.asyncio
+    async def test_closed_stderr_does_not_end_command(self, session):
+        try:
+            messages = [m.message async for m in session.interact(["mute"])
+                        if m.message.startswith("ok")]
+        finally:
+            await session.close()
+        assert messages == ["ok"]
+
+    @pytest.mark.asyncio
+    async def test_exit_command_closes(self, session):
+        await session.execute(["hello"])
+        await session.session_close()
+        assert await asyncio.wait_for(session._process.wait(), 5) == 0
+        await session.close()

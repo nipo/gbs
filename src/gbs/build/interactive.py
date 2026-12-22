@@ -7,6 +7,7 @@ that maintain state between commands (TCL interpreters, shells, etc.).
 from __future__ import annotations
 import asyncio
 import os
+import signal
 from abc import ABC, abstractmethod
 from collections import deque
 from typing import AsyncIterator, Generic, TypeVar
@@ -23,6 +24,9 @@ __all__ = ["Session", "CommandTask"]
 
 # Sentinel object for end-of-command marker
 _eoc_marker = object()
+
+# Sentinel object for end of the interpreter's output
+_eof_marker = object()
 
 # Type variable for command type
 CommandT = TypeVar('CommandT')
@@ -178,7 +182,10 @@ class Session(ABC, Generic[CommandT]):
         """Read stream, transform lines, and put messages to queue"""
         async for msg in transformer(self._stream_liner(stream, stream_tag)):
             await self._queue.put(msg)
-        await self._queue.put(None)
+        # Prompts come on stdout: only its end tells no command completes
+        # any more. A tool may close stderr and carry on.
+        if stream is self._stdout_stream:
+            await self._queue.put(_eof_marker)
 
     async def _launch_with_pipes(self, process_env):
         """Launch process with pipe-based I/O"""
@@ -390,7 +397,19 @@ class Session(ABC, Generic[CommandT]):
                 break
 
     async def _startup_failure(self) -> ToolFailure:
-        """Describe the process exiting before its initial prompt
+        """Describe the process exiting before its initial prompt"""
+        return await self._exit_failure("before initialization completed")
+
+    async def _command_failure(self, cmd: CommandT) -> ToolFailure:
+        """Describe the process exiting before a command completed"""
+        lines = self._cmd_serialize(cmd).splitlines() or [""]
+        text = lines[0]
+        if len(lines) > 1 or len(text) > 100:
+            text = f"{text[:100]}..."
+        return await self._exit_failure(f"while running `{text}`")
+
+    async def _exit_failure(self, when: str) -> ToolFailure:
+        """Describe the process exiting on its own
 
         Output still in flight when the process exited is collected
         first, a bounded wait guarding against a descendant holding
@@ -399,13 +418,28 @@ class Session(ABC, Generic[CommandT]):
         readers = [t for t in (self.stdout_task, self.stderr_task) if t is not None]
         if readers:
             await asyncio.wait(readers, timeout=2.0)
+        # The end of its output may come before its exit status
+        try:
+            await asyncio.wait_for(self._process.wait(), timeout=2.0)
+        except asyncio.TimeoutError:
+            pass
+
+        returncode = self._process.returncode
+        if returncode is None:
+            what = "Process closed its output"
+        elif returncode < 0:
+            try:
+                what = f"Process killed by {signal.Signals(-returncode).name}"
+            except ValueError:
+                what = f"Process killed by signal {-returncode}"
+        else:
+            what = f"Process exited with code {returncode}"
 
         return ToolFailure(
-            message=f"Process exited with code {self._process.returncode} "
-                    f"before initialization completed",
+            message=f"{what} {when}",
             tool=Path(self.argv[0]).name,
             argv=self.argv,
-            returncode=self._process.returncode,
+            returncode=returncode,
             cwd=self.cwd,
             env_extra=self.env,
             log_tail=list(self._output_tail),
@@ -413,7 +447,11 @@ class Session(ABC, Generic[CommandT]):
 
     async def session_close(self):
         """Send commands to exit the interpreter"""
-        await self.execute(self._exit_command())
+        try:
+            await self.execute(self._exit_command())
+        except ToolFailure:
+            # Exiting is what the command is for
+            pass
 
     async def _cmd_send(self, cmd: CommandT) -> None:
         """Send command to interpreter
@@ -441,14 +479,33 @@ class Session(ABC, Generic[CommandT]):
 
         Yields:
             ToolMessage objects from stdout/stderr processing
+
+        Raises:
+            ToolFailure: If the process exits before completing the command
         """
         await self._launch()
         async with self._lock:
-            await self._cmd_send(cmd)
+            # Once its output ended, the PTY is closed and its descriptor
+            # number may already name another file: do not write to it.
+            if self.stdout_task.done():
+                raise await self._command_failure(cmd)
+            try:
+                await self._cmd_send(cmd)
+            except OSError as e:
+                raise await self._command_failure(cmd) from e
             while True:
-                msg = await self._queue.get()
-                if msg is _eoc_marker or msg is None:
+                try:
+                    msg = await asyncio.wait_for(self._queue.get(), timeout=1.0)
+                except asyncio.TimeoutError:
+                    # A descendant holding the PTY open hides the end of
+                    # the output
+                    if self._process.returncode is not None:
+                        raise await self._command_failure(cmd)
+                    continue
+                if msg is _eoc_marker:
                     break
+                if msg is _eof_marker:
+                    raise await self._command_failure(cmd)
                 yield msg
 
     async def execute(self, cmd: CommandT) -> None:
