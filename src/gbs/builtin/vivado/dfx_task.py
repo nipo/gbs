@@ -325,9 +325,9 @@ class ModuleSynthesis(_SessionOwner, ProjectCommand):
     its own version of the entity. The top is the entity of the
     partition, which a plugin may generate around the module.
 
-    For a module built on a platform package, the Vivado version must be
-    that of the platform. In any case, the ports of the result must be
-    those of the partition.
+    For a module built on a platform package, a Vivado version other than
+    that of the platform is reported. In any case, the ports of the result
+    must be those of the partition.
     """
 
     def __init__(self, dispatcher, session, part: str, name: str,
@@ -352,10 +352,12 @@ class ModuleSynthesis(_SessionOwner, ProjectCommand):
             platform = Platform.load(manifests[0].path)
             version = self.output_path(VIVADO_VERSION).read_text().strip()
             if version != platform.vivado:
-                raise BuildError(
+                # Not fatal: a newer Vivado opens the checkpoints of an older
+                # one, pr_verify and the platform ID catch modules that do
+                # not fit. An older Vivado fails opening them, saying so.
+                self.warning(
                     f"The platform was built with Vivado {platform.vivado}, this is "
-                    f"Vivado {version}: checkpoints only open in the version that "
-                    f"wrote them")
+                    f"Vivado {version}: AMD expects one version for a DFX design")
 
     async def work_in_session(self) -> None:
         entity = self.input_path(INTERFACE_ENTITY).read_text().strip()

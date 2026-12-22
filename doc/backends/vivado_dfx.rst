@@ -151,10 +151,11 @@ stops with a message saying what differs:
 
 - the part of the group and that of the platform
 - the partition name
-- the Vivado version, as checkpoints only open in the version that wrote them
 - the ports of the synthesized module and those of the partition
 
-``pr_verify`` then compares the result with the platform implementation.
+A Vivado version other than that of the platform is only a warning: a newer
+Vivado opens the checkpoints of an older one, and an older one fails opening
+them. ``pr_verify`` then compares the result with the platform implementation.
 
 Generated Boundary
 ------------------
