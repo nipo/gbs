@@ -83,7 +83,9 @@ reconfigurable partition:
   hold the largest module, with every type of site it uses. Full clock region
   height is recommended.
 - ``reference``: the gbs partition (``library.partition``) of the module the
-  static design is implemented with. It is the module of the full bitstream.
+  static design is implemented with, or the name of a root partition of the
+  project, whose sources are those of the module. It is the module of the full
+  bitstream.
 - ``constraints`` (optional): extra XDC files for the synthesis of the
   reference module. Clocks do not belong here: gbs reads the clocks that reach
   the cell from the static design.
