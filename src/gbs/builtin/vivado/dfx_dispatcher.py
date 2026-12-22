@@ -12,7 +12,7 @@ from ...timing_summary import TIMING_SUMMARY_FILE_TYPE, TimingSummaryTask, Vivad
 from ..output_copy.task import CopyTask
 from .base import VivadoDispatcherBase
 from .dfx_task import (
-    INTERFACE_FILES, MANIFEST, MODULE_SYNTH, REFERENCE, STATIC_ROUTED, STATIC_SYNTH,
+    INSTANCE_FILE, INTERFACE_FILES, INTERFACE_INSTANCE, MANIFEST, MODULE_SYNTH, REFERENCE, STATIC_ROUTED, STATIC_SYNTH,
     VERIFY_REPORT, VIVADO_VERSION, BitstreamWrite, ConfigurationVerify, Implementation,
     ModuleSynthesis, PlatformPackage, PlatformUnpack, ReconfigurableCell, StaticSynthesis,
 )
@@ -198,9 +198,13 @@ class VivadoDfxPlatformDispatcher(_DfxDispatcher):
             cell.name: {t: self._resource(f"static/{cell.name}", f, t, cell.name)
                         for t, f in INTERFACE_FILES.items()}
             for cell in self.cells}
+        instances = [self._resource(f"static/{cell.name}", INSTANCE_FILE, INTERFACE_INSTANCE,
+                                    cell.name)
+                     for cell in self.cells]
         self.static = StaticSynthesis(
             self, self._session("static"), part, self.cells, inputs=[],
-            outputs=[static_synth, *(r for i in interfaces.values() for r in i.values())])
+            outputs=[static_synth, *instances,
+                     *(r for i in interfaces.values() for r in i.values())])
         self.attach_definition_dependencies(self.static)
 
         module_synths = []
@@ -223,7 +227,7 @@ class VivadoDfxPlatformDispatcher(_DfxDispatcher):
         version = self._resource("implementation", "vivado_version.txt", VIVADO_VERSION)
         self.implementation = Implementation(
             self, self._session("implementation"), "platform", self.cells,
-            inputs=[static_synth, *module_synths],
+            inputs=[static_synth, *module_synths, *instances],
             outputs=[*outputs.values(), static_routed, version])
 
         full = self._resource("bitstream", "full.bit", "bitstream")
@@ -232,7 +236,7 @@ class VivadoDfxPlatformDispatcher(_DfxDispatcher):
                     for cell in self.cells}
         BitstreamWrite(
             self, self._session("bitstream"), "platform", self.cells,
-            inputs=[outputs["vivado-checkpoint"], static_routed],
+            inputs=[outputs["vivado-checkpoint"], static_routed, *instances],
             outputs=[full, *partials.values()])
 
         reference = outputs["vivado-checkpoint"]
@@ -243,7 +247,7 @@ class VivadoDfxPlatformDispatcher(_DfxDispatcher):
             for cell in self.cells if self.partitions[cell.name].get("file")}
         PlatformPackage(
             self, part, self.context.get_topcell(), self.cells, descriptions,
-            inputs=[static_routed, version, reference,
+            inputs=[static_routed, version, reference, *instances,
                     *(r for i in interfaces.values() for r in i.values())],
             outputs=[package])
 

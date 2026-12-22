@@ -196,6 +196,20 @@ def test_parse_several_partitions_keeps_their_order():
     assert [p.name for p in dfx.partitions] == ["slot", "other"]
 
 
+def test_parse_instance_left_out():
+    dfx = DfxConfig.parse(partition(instance=None), Path("."))
+
+    assert dfx.partitions[0].instance == ""
+
+
+def test_parse_one_instance_only_left_out():
+    data = partition(instance=None)
+    data["partitions"]["b"] = dict(data["partitions"]["slot"])
+
+    with pytest.raises(DfxError, match="only one partition may leave out its 'instance'"):
+        DfxConfig.parse(data, Path("."))
+
+
 @pytest.mark.parametrize("data, message", [
     ([], "must be a mapping"),
     ({}, "expected 'partitions'"),
@@ -205,7 +219,6 @@ def test_parse_several_partitions_keeps_their_order():
     ({"partition": "a", "x": 1}, "unknown keys: x"),
     ({"partition": "a b"}, "letters"),
     ({"partitions": {"a b": {}}}, "letters"),
-    (partition(instance=None), "missing 'instance'"),
     (partition(region=None), "missing 'region'"),
     (partition(reference=None), "missing 'reference'"),
     (partition(modules={"m": "lib.m"}), "'modules' is gone"),
@@ -462,6 +475,7 @@ async def run(tmp_path, name, failing=None, prepare=lambda task: None, effects=N
               group="platform", **kwargs):
     task = tasks_of(await dispatch(tmp_path, group, **kwargs))[name]
     task.session = RecordingSession(failing, effects)
+    instances_write(task)
     prepare(task)
     try:
         await task.work()
@@ -476,6 +490,14 @@ def file_put(path: Path, content):
         path.write_bytes(content)
     else:
         path.write_text(content)
+
+
+def instances_write(task, instances=None):
+    """What static synthesis found: the instance given, shell/<partition>
+    in the test project"""
+    for resource in task.inputs_of_type(dfx_task.INTERFACE_INSTANCE):
+        name = resource.metadata["dfx_partition"]
+        file_put(resource.path, (instances or {}).get(name, f"shell/{name}") + "\n")
 
 
 def interface_write(task, entity="slot_entity", ports=ENTITY_PORTS):
@@ -501,17 +523,41 @@ async def test_static_synthesis(tmp_path):
 
     assert "synth_design {-top} {top} {-part} {%s} {-assert}" % PART in commands
     assert (position(commands, "synth_design")
-            < position(commands, "gbs_dfx_interface {shell/slot}")
-            < position(commands, "gbs_dfx_interface {shell/other}")
+            < position(commands, "gbs_dfx_interface {slot} {shell/slot}")
+            < position(commands, "gbs_dfx_interface {other} {shell/other}")
             < position(commands, "write_checkpoint"))
-    slot = commands[position(commands, "gbs_dfx_interface {shell/slot}")]
+    slot = commands[position(commands, "gbs_dfx_interface {slot} {shell/slot}")]
+    assert "/static/slot/instance.txt" in slot
     assert "/static/slot/entity.txt" in slot and "/static/slot/ports.txt" in slot
 
 
 @pytest.mark.asyncio
 async def test_static_synthesis_stops_without_black_box(tmp_path):
     with pytest.raises(BuildError, match="read the interface of DFX partition slot"):
-        await run(tmp_path, "dfx_static_synth", failing="gbs_dfx_interface {shell/slot}")
+        await run(tmp_path, "dfx_static_synth",
+                  failing="gbs_dfx_interface {slot} {shell/slot}")
+
+
+def without_slot_instance(s):
+    return s.replace("          instance: shell/slot\n", "", 1)
+
+
+@pytest.mark.asyncio
+async def test_static_synthesis_finds_an_instance_left_out(tmp_path):
+    commands = await run(tmp_path, "dfx_static_synth", edit=without_slot_instance)
+
+    # Given empty, with the instances other partitions name
+    slot = commands[position(commands, "gbs_dfx_interface {slot} {}")]
+    assert slot.startswith("gbs_dfx_interface {slot} {} {shell/other} ")
+
+
+@pytest.mark.asyncio
+async def test_implementation_uses_the_instance_found(tmp_path):
+    commands = await run(tmp_path, "dfx_platform_impl", edit=without_slot_instance,
+                         prepare=lambda task: instances_write(task, {"slot": "found/slot"}))
+
+    assert any(c.startswith("read_checkpoint {-cell} {found/slot}") for c in commands)
+    assert "set_property {HD.RECONFIGURABLE} {true} [get_cells {found/slot}]" in commands
 
 
 @pytest.mark.asyncio
@@ -684,6 +730,7 @@ async def package_build(tmp_path, **kwargs):
         resource, = [r for r in task.inputs_of_type(dfx_task.INTERFACE_ENTITY)
                      if r.metadata["dfx_partition"] == name]
         file_put(resource.path, f"{name}_entity\n")
+    instances_write(task)
     await task.work()
     package, = task.outputs
     return package.path
@@ -809,6 +856,7 @@ async def test_generated_constraints_reach_the_modules(tmp_path):
     task = tasks_of(realization)["dfx_platform_impl"]
     assert script in list(task.inputs)
     task.session = RecordingSession(effects={"gbs_dfx_version": writer("2025.1.1\n")})
+    instances_write(task)
     await task.work()
     for cell in "shell/slot", "shell/other":
         assert any(c.startswith(f"read_xdc {{-unmanaged}} {{-cells}} {{{cell}}}")
