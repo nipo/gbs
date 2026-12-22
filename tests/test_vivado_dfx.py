@@ -202,12 +202,11 @@ def test_parse_instance_left_out():
     assert dfx.partitions[0].instance == ""
 
 
-def test_parse_one_instance_only_left_out():
+def test_parse_instances_left_out():
     data = partition(instance=None)
     data["partitions"]["b"] = dict(data["partitions"]["slot"])
 
-    with pytest.raises(DfxError, match="only one partition may leave out its 'instance'"):
-        DfxConfig.parse(data, Path("."))
+    assert [p.instance for p in DfxConfig.parse(data, Path(".")).partitions] == ["", ""]
 
 
 @pytest.mark.parametrize("data, message", [
@@ -546,9 +545,30 @@ def without_slot_instance(s):
 async def test_static_synthesis_finds_an_instance_left_out(tmp_path):
     commands = await run(tmp_path, "dfx_static_synth", edit=without_slot_instance)
 
-    # Given empty, with the instances other partitions name
+    # Given empty, with no entity and the instances other partitions name
     slot = commands[position(commands, "gbs_dfx_interface {slot} {}")]
-    assert slot.startswith("gbs_dfx_interface {slot} {} {shell/other} ")
+    assert slot.startswith("gbs_dfx_interface {slot} {} {} {shell/other} ")
+
+
+def with_slot_file(tmp_path):
+    (tmp_path / "slot.dfx.yaml").write_text("region: [SLICE_X0Y0:SLICE_X9Y59]\n")
+
+    def edit(s):
+        return without_slot_instance(s).replace(
+            'region: ["SLICE_X0Y0:SLICE_X9Y59", "RAMB36_X0Y0:RAMB36_X0Y11"]',
+            "file: slot.dfx.yaml")
+    return edit
+
+
+@pytest.mark.asyncio
+async def test_static_synthesis_finds_a_cell_by_its_entity(tmp_path):
+    task = tasks_of(await dispatch(tmp_path, edit=with_slot_file(tmp_path)))
+    dispatcher = task["dfx_static_synth"].dispatcher
+    dispatcher.static = None
+    dispatcher.context.dfx_cell_register(tmp_path / "slot.dfx.yaml", "slot_rm")
+    await dispatcher.process()
+
+    assert [c.entity for c in dispatcher.static.cells] == ["slot_rm", ""]
 
 
 @pytest.mark.asyncio

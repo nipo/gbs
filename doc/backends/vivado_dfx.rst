@@ -73,10 +73,12 @@ Platforms
 The ``dfx`` section of a platform has ``partitions``, which maps a name to each
 reconfigurable partition:
 
-- ``instance`` (optional for one partition): path of the reconfigurable cell
-  below the topcell, as Vivado writes it (``shell/accel``). Left out, the
-  partition is the black box of the static design no other partition names:
-  gbs finds it after synthesis, and fails if there is none or more than one.
+- ``instance`` (optional): path of the reconfigurable cell below the topcell,
+  as Vivado writes it (``shell/accel``). Left out, gbs finds the cell after
+  synthesis among the black boxes no other partition names: by its entity,
+  when a plugin generated it (see below), or else as the only one. It fails,
+  listing the black boxes, if none or several match. With an instance and a
+  generated cell, gbs checks that the instance is a black box of that entity.
 - ``region``: site or clock region ranges reserved for the modules. They must
   hold the largest module, with every type of site it uses. Full clock region
   height is recommended.
@@ -169,22 +171,23 @@ the NSL gbs plugin, a description of its interface makes it:
    region:
      - SLICE_X38Y60:SLICE_X47Y119
    interface:
-     library: mylib           # library of the generated units
+     library: mylib           # library of the generated units (default work)
      entity: accel_rp         # what the static design instantiates
      module: accel_module     # what every module implements, NSL records
      control: bus             # bus (default), signal or none
      ports:
-       in:  {type: axi4-stream, direction: in, bytes: 3, last: true}
-       out: {type: axi4-stream, direction: out, bytes: 3, last: true}
+       in:  {axi4-stream: in, bytes: 3, last: true}
+       out: {axi4-stream: out, bytes: 3, last: true}
+       irq: out                 # std_ulogic; "in 4": std_ulogic_vector
 
 The file is declared as a repository with the ``nsl-dfx-partition`` loader,
 which generates these partitions:
 
 - ``mylib.accel_rp``: the entity the static design instantiates, with the
   ports of the module. Inside, the reconfigurable cell ``rm`` and, depending
-  on ``control``, the logic isolating it while it is reconfigured. As the
-  partition is the only black box of the design, its ``instance`` can be left
-  out.
+  on ``control``, the logic isolating it while it is reconfigured. The plugin
+  registers the entity of ``rm`` (``BuildContext.dfx_cell_register()``), so
+  that the ``instance`` of the partition can be left out.
 - ``mylib.accel_rp_rm``: the reconfigurable cell, top of module builds.
   Module partitions depend on it and define entity ``accel_module``, with
   NSL record ports.
@@ -208,7 +211,9 @@ The control registers are a decouple bit, compatible with the Linux
 ``xlnx,pr-decoupler`` driver, and the platform ID: gbs writes the USERID of
 the platform as ``USR_ACCESS`` of the bitstreams, which the controller reads
 back. Comparing it with the ``UserID`` of a partial bitstream before loading
-it tells whether they fit. The plugin documentation has the details.
+it tells whether they fit. The device has one ``USR_ACCESS``: with several
+partitions, one controller reads it (generic ``platform_id_c``). The plugin
+documentation has the details.
 
 Plugins
 ~~~~~~~

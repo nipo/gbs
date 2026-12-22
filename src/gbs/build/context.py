@@ -74,6 +74,9 @@ class BuildContext(UIReporter):
         # HDL a plugin generates for a partition, by partition name, see
         # generated_sources_register()
         self.generated_sources: dict[str, list] = {}
+        # Entity of the cell of a DFX partition, by description file, see
+        # dfx_cell_register()
+        self.dfx_cells: dict[Path, str] = {}
         self.steps = set()
         self.running = set()
         self.__messages: list[ToolMessage] = []
@@ -1200,6 +1203,20 @@ class BuildContext(UIReporter):
             resources: Generated resources, in analysis order
         """
         self.generated_sources.setdefault(partition_name, []).extend(resources)
+
+    def dfx_cell_register(self, description: Path, entity: str) -> None:
+        """Register the entity of the cell of a DFX partition
+
+        A plugin generating the black box of a partition from its
+        description tells its entity: the DFX flow finds the cell by it,
+        or checks the instance the partition gives.
+
+        Args:
+            description: Description file of the partition, as its
+                platform names it (`file`)
+            entity: Entity of the black box
+        """
+        self.dfx_cells[Path(description).resolve()] = entity
 
     def source_resource_get(self, partition_name: str, source_file,
                             types_with_library: set[str]) -> 'Resource':

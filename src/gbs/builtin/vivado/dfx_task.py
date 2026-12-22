@@ -74,26 +74,51 @@ INTERFACE_FILES = {
 # the module: the entity, ports and clocks of the hole a module fills
 # are read from the static design.
 DFX_TCL = r"""
-proc gbs_dfx_interface {partition instance taken instance_path entity_path clocks_path ports_path} {
+proc gbs_dfx_boxes {cells} {
+  set ret {}
+  foreach box $cells { lappend ret "$box ([get_property REF_NAME $box])" }
+  expr {[llength $ret] ? [join $ret ", "] : "none"}
+}
+
+# Cell of a partition: its instance, or else among the black boxes no
+# other partition has, the one of its entity when a plugin told it, the
+# only one otherwise. Partitions found before count as taken.
+set ::gbs_dfx_found {}
+proc gbs_dfx_interface {partition instance entity taken instance_path entity_path clocks_path ports_path} {
   set boxes [get_cells -quiet -hierarchical -filter IS_BLACKBOX]
   if {$instance eq ""} {
     set free {}
     foreach box $boxes {
-      if {[lsearch -exact $taken $box] < 0} { lappend free $box }
+      if {[lsearch -exact [concat $taken $::gbs_dfx_found] $box] < 0} { lappend free $box }
     }
-    if {[llength $free] != 1} {
-      catch {send_msg_id {GBS 2-1} ERROR "DFX partition $partition has no instance, and the static design has [llength $free] black boxes no other partition names: [expr {[llength $free] ? $free : {none}}]. Give its instance."}
+    if {$entity ne ""} {
+      set match {}
+      foreach box $free {
+        if {[string equal -nocase [get_property REF_NAME $box] $entity]} { lappend match $box }
+      }
+      set what "black boxes of entity $entity"
+    } else {
+      set match $free
+      set what "black boxes no other partition has"
+    }
+    if {[llength $match] != 1} {
+      catch {send_msg_id {GBS 2-1} ERROR "DFX partition $partition has no instance, and the static design has [llength $match] $what. Black boxes found: [gbs_dfx_boxes $boxes]. Give its instance."}
       return
     }
-    set cell [lindex $free 0]
+    set cell [lindex $match 0]
   } else {
     set cell [get_cells -quiet $instance]
     if {[llength $cell] != 1 || ![get_property IS_BLACKBOX $cell]} {
       set what [expr {[llength $cell] == 1 ? "is not a black box" : "does not exist"}]
-      catch {send_msg_id {GBS 2-1} ERROR "DFX instance $instance $what in the static design. Black boxes found: [expr {[llength $boxes] ? $boxes : {none}}]"}
+      catch {send_msg_id {GBS 2-1} ERROR "DFX instance $instance $what in the static design. Black boxes found: [gbs_dfx_boxes $boxes]"}
+      return
+    }
+    if {$entity ne "" && ![string equal -nocase [get_property REF_NAME $cell] $entity]} {
+      catch {send_msg_id {GBS 2-1} ERROR "DFX instance $instance of partition $partition is a black box of entity [get_property REF_NAME $cell], the partition is $entity"}
       return
     }
   }
+  lappend ::gbs_dfx_found [get_property NAME $cell]
   set f [open $instance_path w]
   puts $f [get_property NAME $cell]
   close $f
@@ -139,6 +164,9 @@ class ReconfigurableCell:
     name: str
     instance: str
     region: tuple[str, ...] = ()
+    # Entity of the black box, when a plugin generating it said so: finds
+    # the cell without instance, checks it with one
+    entity: str = ""
 
     @property
     def pblock(self) -> str:
@@ -151,7 +179,8 @@ class ReconfigurableCell:
     def resolved(self, path: Path) -> "ReconfigurableCell":
         """The cell with the instance static synthesis found, from its
         instance file"""
-        return ReconfigurableCell(self.name, path.read_text().strip(), self.region)
+        return ReconfigurableCell(self.name, path.read_text().strip(), self.region,
+                                  self.entity)
 
 
 class Platform:
@@ -312,7 +341,7 @@ class StaticSynthesis(_SessionOwner, ProjectCommand):
         for cell in self.cells:
             await self.step_run(
                 f"read the interface of DFX partition {cell.name}", "gbs_dfx_interface",
-                cell.name, cell.instance, " ".join(taken),
+                cell.name, cell.instance, cell.entity, " ".join(taken),
                 str(self.output_path(INTERFACE_INSTANCE, cell.name)),
                 *(str(self.output_path(t, cell.name)) for t in INTERFACE_FILES))
         await self.checkpoint_write(self.output_path(STATIC_SYNTH))
