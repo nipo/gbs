@@ -224,7 +224,7 @@ def test_parse_instances_left_out():
     (partition(instance="a b"), "cell path"),
     (partition(instance="a];exit"), "cell path"),
     (partition(region=["everywhere"]), "invalid region 'everywhere'"),
-    (partition(reference="m"), "library.partition"),
+    (partition(reference="a b"), "library.partition"),
     (partition(entity="x"), "unknown keys: entity"),
 ])
 def test_parse_errors(data, message):
@@ -594,6 +594,28 @@ async def test_reference_synthesis(tmp_path):
     # The top may be a wrapper a plugin generated in another library
     assert not any("top_lib" in c for c in commands)
     assert not any("gbs_dfx_version" in c for c in commands)
+
+
+def reference_root(s):
+    return s.replace("reference: demo.rm_zeta", "reference: zeta").replace(
+        "root:\n", "root:\n  - name: zeta\n    deps: [demo.common]\n"
+                    "    sources:\n      - {file_type: vhdl, files: [lib/zeta.vhd]}\n", 1)
+
+
+@pytest.mark.asyncio
+async def test_reference_may_be_a_root_partition(tmp_path):
+    realization = await dispatch(tmp_path, edit=reference_root)
+    task = tasks_of(realization)["dfx_slot_synth"]
+
+    sources = [r.path.name for r in task.inputs_of_type("vhdl")]
+    assert "zeta.vhd" in sources and "common.vhd" in sources
+
+
+@pytest.mark.asyncio
+async def test_reference_root_must_exist(tmp_path):
+    with pytest.raises(PlanningError, match="'nope', is no root partition"):
+        await dispatch(tmp_path, edit=lambda s: s.replace("reference: demo.rm_zeta",
+                                                          "reference: nope"))
 
 
 @pytest.mark.asyncio

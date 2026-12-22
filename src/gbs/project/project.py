@@ -504,8 +504,18 @@ class Project(UIReporter):
                     f"'{partition.name}'. Remove it from the dependencies of the root "
                     f"partition, so that '{partition.instance}' is a black box."
                 )
-            root = Partition(name=f"{self.root_library_name}.dfx_{partition.name}",
-                             deps={partition.reference})
+            if "." in partition.reference:
+                root = Partition(name=f"{self.root_library_name}.dfx_{partition.name}",
+                                 deps={partition.reference})
+            else:
+                # A root partition of the project: modules need no library
+                template = self.model.root_partition_templates.get(partition.reference)
+                if template is None:
+                    raise PlanningError(
+                        f"Output group '{plan.output_group.name}': the reference module "
+                        f"of DFX partition '{partition.name}', '{partition.reference}', "
+                        f"is no root partition of the project, nor library.partition")
+                root = template.evaluate(plan.filter_vars, self.root_library_name)
             filesets[partition.name] = DependencyResolver(
                 plan.repositories, plan.filter_vars).resolve([root])
         return filesets

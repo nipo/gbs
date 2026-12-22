@@ -82,7 +82,8 @@ class DfxPartition:
             empty to find it in the static design
         region: Device site or clock region ranges reserved for it
         reference: gbs partition (library.partition) of the module the
-            static design is implemented with
+            static design is implemented with, or the name of a root
+            partition of the project
         constraints: Extra XDC files for the synthesis of the reference
         file: Partition description file the region was read from
     """
@@ -96,7 +97,8 @@ class DfxPartition:
     _INSTANCE = re.compile(r"[^\s{}\\\"$;]+")
     _SITE = r"[A-Z][A-Z0-9_]*_X\d+Y\d+"
     _RANGE = re.compile(rf"{_SITE}(:{_SITE})?")
-    _SOURCE = re.compile(r"[^\s.]+\.[^\s.]+")
+    # library.partition, or the name of a root partition of the project
+    _SOURCE = re.compile(r"[^\s.]+(\.[^\s.]+)?")
     _KEYS = {"instance", "region", "reference", "constraints", "file"}
     # Keys a partition description file may have. gbs reads the region;
     # the interface is left to plugins, which may generate the units
@@ -179,7 +181,7 @@ class DfxPartition:
         reference = data["reference"]
         if not isinstance(reference, str) or not cls._SOURCE.fullmatch(reference):
             raise DfxError(f"{where}: 'reference' must name a gbs partition as "
-                           f"library.partition")
+                           f"library.partition, or a root partition of the project")
 
         constraints = data.get("constraints") or []
         if isinstance(constraints, str):
