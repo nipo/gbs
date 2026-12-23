@@ -35,16 +35,6 @@ root:
     sources:
       - {file_type: vhdl, files: [top.vhd]}
       - {file_type: xilinx-xdc, files: [pins.xdc]}
-  - name: alpha
-    deps: [demo.rm_alpha]
-    sources:
-      - {file_type: dfx-platform, files: [build/platform.zip]}
-      - {file_type: xilinx-xdc, files: [alpha.xdc]}
-output:
-  - name: platform
-    partition: top
-    topcell: top
-    target: {part: %(part)s}
     dfx:
       partitions:
         slot:
@@ -56,6 +46,18 @@ output:
           instance: shell/other
           region: SLICE_X20Y0:SLICE_X29Y59
           reference: demo.rm_beta
+  - name: alpha
+    deps: [demo.rm_alpha]
+    sources:
+      - {file_type: dfx-platform, files: [build/platform.zip]}
+      - {file_type: xilinx-xdc, files: [alpha.xdc]}
+    dfx:
+      partition: slot
+output:
+  - name: platform
+    partition: top
+    topcell: top
+    target: {part: %(part)s}
     outputs:
       - {type: dfx-platform, path: build/platform.zip}
       - {type: bitstream, path: full.bit}
@@ -64,10 +66,6 @@ output:
       - {type: timing-summary, path: platform.yaml}
   - name: alpha
     partition: alpha
-    topcell: slot_entity
-    target: {part: %(part)s}
-    dfx:
-      partition: slot
     outputs:
       - {type: partial-bitstream, path: alpha_partial.bit}
       - {type: timing-summary, path: alpha.yaml}
@@ -320,10 +318,104 @@ def test_output_errors(tmp_path, old, new, message):
 def test_output_partition_without_dfx(tmp_path):
     def edit(s):
         s = s[:s.index("  - name: alpha\n    partition")]
-        return s[:s.index("    dfx:")] + s[s.index("    outputs:"):]
+        return s[:s.index("    dfx:\n      partitions")] + s[s.index("  - name: alpha\n    deps"):]
 
     with pytest.raises(LoadError, match="'dfx_partition' needs a 'dfx' section"):
         load_project(project_make(tmp_path, edit=edit))
+
+
+def test_dfx_goes_in_the_root_partition(tmp_path):
+    def edit(s):
+        return s.replace("    partition: alpha\n", "    partition: alpha\n    dfx: {partition: slot}\n")
+
+    with pytest.raises(LoadError, match="'dfx' goes in the root partition 'alpha'"):
+        load_project(project_make(tmp_path, edit=edit))
+
+
+def test_module_takes_part_and_partition_from_the_platform_group(tmp_path):
+    platform, alpha = load_project(project_make(tmp_path)).output_groups
+
+    assert alpha.target == platform.target == {"part": PART}
+    assert alpha.dfx == DfxModule("slot")
+    # Known once the platform is built: the module build reads it then
+    assert alpha.topcell == ""
+
+
+def test_module_of_a_platform_with_partitions_names_one(tmp_path):
+    def edit(s):
+        return s.replace("    dfx:\n      partition: slot\n", "")
+
+    with pytest.raises(LoadError, match="partitions slot, other: name the one of the module"):
+        load_project(project_make(tmp_path, edit=edit))
+
+
+def test_module_partition_must_be_in_the_platform(tmp_path):
+    def edit(s):
+        return s.replace("      partition: slot\n", "      partition: nope\n")
+
+    with pytest.raises(LoadError, match="no partition 'nope', only slot, other"):
+        load_project(project_make(tmp_path, edit=edit))
+
+
+MODULE_PROJECT = """
+name: module
+repositories:
+  - {path: lib/repository.gbs.yaml, loader: yaml}
+root:
+  - name: alpha
+    deps: [demo.rm_alpha]
+    sources:
+      - {file_type: dfx-platform, files: [platform.zip]}
+output:
+  - name: alpha
+    outputs:
+      - {type: partial-bitstream, path: alpha.bit}
+"""
+
+
+def module_project_make(tmp_path, partitions=("slot",), project=MODULE_PROJECT):
+    path = project_make(tmp_path)
+    (tmp_path / "module.gbs.yaml").write_text(project)
+    if partitions is not None:
+        manifest = {"format": 1, "part": PART, "partitions": {
+            name: {"instance": f"shell/{name}", "region": [], "entity": f"{name}_rm"}
+            for name in partitions}}
+        with zipfile.ZipFile(tmp_path / "platform.zip", "w") as zf:
+            zf.writestr("manifest.json", json.dumps(manifest))
+    return path.parent / "module.gbs.yaml"
+
+
+def test_module_takes_part_partition_and_top_from_the_package(tmp_path):
+    alpha, = load_project(module_project_make(tmp_path)).output_groups
+
+    assert alpha.target == {"part": PART}
+    assert alpha.dfx == DfxModule("slot")
+    assert alpha.topcell == "slot_rm"
+
+
+def test_module_target_and_top_may_be_given(tmp_path):
+    project = MODULE_PROJECT.replace("  - name: alpha\n    outputs",
+                                     "  - name: alpha\n    topcell: mine\n"
+                                     "    target: {part: xczu3eg-sfvc784-1-i}\n    outputs")
+    alpha, = load_project(module_project_make(tmp_path, project=project)).output_groups
+
+    # The package check tells a part that does not match, when building
+    assert alpha.target == {"part": "xczu3eg-sfvc784-1-i"}
+    assert alpha.topcell == "mine"
+
+
+def test_module_package_must_exist(tmp_path):
+    with pytest.raises(LoadError, match="platform.zip does not exist yet, and no output group "
+                                        "of the project builds it"):
+        load_project(module_project_make(tmp_path, partitions=None))
+
+
+def test_module_package_must_be_a_package(tmp_path):
+    path = module_project_make(tmp_path, partitions=None)
+    (tmp_path / "platform.zip").write_text("not a zip")
+
+    with pytest.raises(LoadError, match="is no DFX platform package"):
+        load_project(path)
 
 
 # --- Planning ----------------------------------------------------------------
@@ -435,8 +527,9 @@ async def test_module_without_platform(tmp_path):
     def edit(s):
         return s.replace("      - {file_type: dfx-platform, files: [build/platform.zip]}\n", "")
 
-    with pytest.raises(PlanningError, match="needs the platform package"):
-        await dispatch(tmp_path, "alpha", edit=edit)
+    with pytest.raises(LoadError, match="'alpha' builds a DFX module: the root partition "
+                                        "must have one platform package"):
+        load_project(project_make(tmp_path, edit=edit))
 
 
 @pytest.mark.asyncio

@@ -31,6 +31,7 @@ from pathlib import Path
 
 from ...build import tcl
 from ...build.task import BuildError, Task
+from ...project.dfx import PACKAGE_MANIFEST
 from .project import ProjectCommand
 from .task import ReportingCommand
 
@@ -61,7 +62,8 @@ PLATFORM_FORMAT = 1
 # stored as <partition>/<file>
 PACKAGE_STATIC = "static_routed.dcp"
 PACKAGE_REFERENCE = "reference.dcp"
-PACKAGE_MANIFEST = "manifest.json"
+# PACKAGE_MANIFEST (manifest.json): gbs reads the part and partitions of
+# a package from it when loading a project
 # Description file of a partition, when it has one
 PACKAGE_DESCRIPTION = "description.yaml"
 INTERFACE_FILES = {
