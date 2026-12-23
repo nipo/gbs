@@ -171,6 +171,44 @@ Supported file types:
 - ``quartus-qsys`` - Intel Platform Designer (Qsys) system file
 - ``quartus-qsys-script`` - Intel Platform Designer (Qsys) Tcl scripting API file
 - ``quartus-hps-fsbl`` - Compiled HPS first-stage bootloader (.hex), embedded by the ``quartus-hps-*`` output types
+- ``dfx-platform`` - Platform package of a partially reconfigurable design: the
+  root partition builds a module for it, see ``root.dfx``
+
+root.dfx
+~~~~~~~~
+
+Optional. Builds part of a design that is reconfigured at run time. The root
+partition of a platform describes its reconfigurable partitions; its output
+groups build the static design:
+
+.. code-block:: yaml
+
+   root:
+     - name: platform
+       deps: [mylib.shell]
+       sources:
+         - {file_type: vhdl, files: [top.vhd]}
+       dfx:
+         partitions:
+           accelerator:
+             instance: shell/accel
+             region: [SLICE_X38Y60:SLICE_X47Y119]
+             reference: mylib.rm_adder
+
+     - name: subtractor
+       deps: [mylib.rm_subtractor]
+       sources:
+         - {file_type: dfx-platform, files: [platform/platform.zip]}
+
+A root partition with a platform package among its sources builds a module.
+It needs a ``dfx`` section only to name the partition, ``dfx: {partition:
+accelerator}``, when the platform has several. Output groups building a module
+need no ``topcell`` and no ``target``: they come from the platform.
+
+A partition may read its region from a YAML file of its own, given as
+``file``. In a platform with several partitions, ``dfx_partition`` tells which
+one a ``partial-bitstream`` output is for. The :doc:`Vivado backend
+<backends/vivado>` supports this section, see :doc:`backends/vivado_dfx`.
 
 Output Groups
 -------------
@@ -195,7 +233,8 @@ Output group name (for identification):
 output[].topcell
 ~~~~~~~~~~~~~~~~
 
-Top-level entity/module name:
+Top-level entity/module name, required except for DFX modules (see
+``root.dfx``):
 
 .. code-block:: yaml
 
@@ -284,38 +323,6 @@ backend's config automatically.
 - ``use_as_gpio``: List of special pins to use as GPIO (e.g., ``done``, ``jtag``)
 
 These variables are used to evaluate conditional groups in partitions.
-
-output[].dfx
-~~~~~~~~~~~~
-
-Optional. Builds part of a design that is reconfigured at run time. A platform
-group describes its reconfigurable partitions and builds the static design; a
-module group builds a module for a partition of a platform:
-
-.. code-block:: yaml
-
-   output:
-     - name: platform
-       dfx:
-         partitions:
-           accelerator:
-             instance: shell/accel
-             region: [SLICE_X38Y60:SLICE_X47Y119]
-             reference: mylib.rm_adder
-       outputs:
-         - {type: dfx-platform, path: platform/platform.zip}
-         - {type: bitstream, path: full_adder.bit}
-
-     - name: subtractor
-       dfx:
-         partition: accelerator
-       outputs:
-         - {type: partial-bitstream, path: subtractor_partial.bit}
-
-A partition may read its region from a YAML file of its own, given as
-``file``. In a platform with several partitions, ``dfx_partition`` tells which one a
-``partial-bitstream`` output is for. The :doc:`Vivado backend <backends/vivado>`
-supports this section, see :doc:`backends/vivado_dfx`.
 
 output[].simulation
 ~~~~~~~~~~~~~~~~~~~

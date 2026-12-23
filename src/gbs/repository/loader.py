@@ -168,7 +168,8 @@ def load_project(path: Path):
         LoadError: If file cannot be loaded or is invalid
     """
     # Import here to avoid circular dependency
-    from ..project.dfx import DfxConfig, DfxError
+    from ..project.dfx import (DfxConfig, DfxError, DfxModule, PLATFORM_TYPE,
+                               module_platform_resolve)
     from ..project.model import ProjectModel as Project, OutputGroup, OutputFile
 
     logger.debug(f"Loading project from {path}")
@@ -214,6 +215,18 @@ def load_project(path: Path):
 
     from ..project.partition import parse_partition_template
     root_partition_templates = {}
+    # Root partition name to its `dfx:` section
+    root_dfx = {}
+
+    def root_dfx_parse(name: str, entry: dict) -> None:
+        if "dfx" in entry:
+            try:
+                root_dfx[name] = DfxConfig.parse(entry["dfx"], base_path)
+            except DfxError as e:
+                raise LoadError(f"Root partition '{name}': 'dfx': {e}")
+        elif PLATFORM_TYPE in root_partition_templates[name].get_all_file_types():
+            # The sources of a module: its partition comes from the platform
+            root_dfx[name] = DfxModule(None)
 
     if isinstance(root_data, list):
         # Multiple named partitions
@@ -224,10 +237,12 @@ def load_project(path: Path):
             if name in root_partition_templates:
                 raise LoadError(f"Duplicate root partition name: '{name}'")
             root_partition_templates[name] = parse_partition_template(entry, base_path, default_name=name)
+            root_dfx_parse(name, entry)
     elif isinstance(root_data, dict):
         # Single partition (backward compatible)
         template = parse_partition_template(root_data, base_path)
         root_partition_templates[template.name] = template
+        root_dfx_parse(template.name, root_data)
     else:
         raise LoadError("'root' must be a dict or a list of dicts")
 
@@ -246,11 +261,22 @@ def load_project(path: Path):
         # Required fields
         if "name" not in og_data:
             raise LoadError("Output group missing required field 'name'")
-        if "topcell" not in og_data:
-            raise LoadError(f"Output group '{og_data['name']}' missing required field 'topcell'")
-
         og_name = og_data["name"]
-        og_topcell = og_data["topcell"]
+
+        # DFX is declared by the root partition of the group
+        og_partition = og_data.get("partition")
+        og_root = og_partition
+        if og_root is None and len(root_partition_templates) == 1:
+            og_root = next(iter(root_partition_templates))
+        if "dfx" in og_data:
+            raise LoadError(f"Output group '{og_name}': 'dfx' goes in the root partition "
+                            f"{repr(og_root) + ' ' if og_root else ''}the group builds")
+        og_dfx = root_dfx.get(og_root)
+
+        # A module group takes its top from its platform
+        if "topcell" not in og_data and not isinstance(og_dfx, DfxModule):
+            raise LoadError(f"Output group '{og_name}' missing required field 'topcell'")
+        og_topcell = og_data.get("topcell", "")
         og_filter_vars = og_data.get("filter_vars", {})
         og_backend_config = og_data.get("backend_config", {})
         og_target = og_data.get("target", {})
@@ -279,13 +305,6 @@ def load_project(path: Path):
                 raise LoadError(f"Output group '{og_name}': 'simulation.success_regex' "
                                 f"is not a valid regular expression: {e}")
 
-        og_dfx = None
-        if "dfx" in og_data:
-            try:
-                og_dfx = DfxConfig.parse(og_data["dfx"], base_path)
-            except DfxError as e:
-                raise LoadError(f"Output group '{og_name}': 'dfx': {e}")
-
         # Parse output files
         og_outputs = []
         outputs_data = og_data.get("outputs", [])
@@ -313,7 +332,7 @@ def load_project(path: Path):
                     raise LoadError(f"Output group '{og_name}': {e}")
             elif output_partition is not None:
                 raise LoadError(f"Output in group '{og_name}': 'dfx_partition' needs a "
-                                f"'dfx' section in the group")
+                                f"'dfx' section in the root partition of the group")
 
             output_file = OutputFile(
                 type=output_spec["type"],
@@ -338,8 +357,6 @@ def load_project(path: Path):
         og_exclude_backends = constraint_list("exclude_backends")
         og_exclude_dispatchers = constraint_list("exclude_dispatchers")
 
-        og_partition = og_data.get("partition")
-
         output_group = OutputGroup(
             name=og_name,
             topcell=og_topcell,
@@ -357,6 +374,22 @@ def load_project(path: Path):
             exclude_dispatchers=og_exclude_dispatchers
         )
         output_groups.append(output_group)
+
+    # Module groups take their part and partition from their platform
+    producers = {o.path.resolve(): (og.target, og.dfx)
+                 for og in output_groups for o in og.outputs if o.type == PLATFORM_TYPE}
+    for og in output_groups:
+        if not isinstance(og.dfx, DfxModule):
+            continue
+        template = root_partition_templates[og.partition or next(iter(root_partition_templates))]
+        packages = [s.path for s in template.get_all_sources_of_type(PLATFORM_TYPE)]
+        try:
+            og.dfx, og.target, entity = module_platform_resolve(og.dfx, og.target, packages,
+                                                                producers)
+        except DfxError as e:
+            raise LoadError(f"Output group '{og.name}' builds a DFX module: {e}")
+        if not og.topcell:
+            og.topcell = entity
 
     project = Project(
         name=name,

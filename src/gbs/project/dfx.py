@@ -1,19 +1,24 @@
 """Dynamic Function eXchange (partial reconfiguration) of an output group
 
 A DFX design is built in two kinds of output groups, in the same project
-or in different ones.
+or in different ones. What makes a group one or the other is in its root
+partition, with the sources: the group only lists outputs.
 
-A platform group builds the static design. Its `dfx:` section names the
-cells that can be reconfigured at run time, the region each one gets on
-the device, and a reference module for each, which the static design is
-implemented with:
+A platform group builds the static design. The `dfx:` section of its
+root partition names the cells that can be reconfigured at run time, the
+region each one gets on the device, and a reference module for each,
+which the static design is implemented with:
 
-    dfx:
-      partitions:
-        accelerator:
-          instance: shell/accel
-          region: ["SLICE_X38Y60:SLICE_X47Y119"]
-          reference: mylib.rm_adder
+    root:
+      - name: platform
+        deps: [...]
+        sources: [...]
+        dfx:
+          partitions:
+            accelerator:
+              instance: shell/accel
+              region: ["SLICE_X38Y60:SLICE_X47Y119"]
+              reference: mylib.rm_adder
 
 The instance may be left out: the cell is then found in the static design
 among the black boxes no other partition names, by the entity a plugin
@@ -36,10 +41,24 @@ modules later, without the sources of the static design.
 
 A module group builds one module for a partition of a platform. Its root
 partition has the sources of the module and the platform package (type
-`dfx-platform`), and its `dfx:` section names the partition:
+`dfx-platform`), which is enough to make it a module:
 
-    dfx:
-      partition: accelerator
+    root:
+      - name: adder
+        deps: [mylib.rm_adder]
+        sources:
+          - {file_type: dfx-platform, files: [build/platform.zip]}
+
+The group needs neither a target nor a topcell: the part is that of the
+platform, and the top of the module is the cell of the partition. When
+the platform has several partitions, a `dfx:` section in the root
+partition names the one the module is for:
+
+        dfx:
+          partition: accelerator
+
+The platform comes from the group of the project that builds the package,
+or from the manifest of the package (module_platform_resolve()).
 
 This module holds the model and its validation. Backends receive it as
 a plain dictionary, like the target, since their configuration is
@@ -53,10 +72,13 @@ from pathlib import Path
 from typing import Any, Optional
 
 __all__ = ["DfxConfig", "DfxError", "DfxModule", "DfxPartition", "DfxPlatform",
-           "PLATFORM_TYPE"]
+           "PACKAGE_MANIFEST", "PLATFORM_TYPE", "module_platform_resolve"]
 
 # File type of a platform package
 PLATFORM_TYPE = "dfx-platform"
+
+# Member of a platform package describing it: part, partitions
+PACKAGE_MANIFEST = "manifest.json"
 
 _NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 
@@ -306,9 +328,10 @@ class DfxModule(DfxConfig):
     """`dfx:` section of a module group
 
     Attributes:
-        partition: Partition of the platform the module is for
+        partition: Partition of the platform the module is for, None
+            until module_platform_resolve() takes the only one
     """
-    partition: str
+    partition: Optional[str]
 
     @classmethod
     def parse(cls, data: dict) -> "DfxModule":
@@ -321,7 +344,90 @@ class DfxModule(DfxConfig):
         self._suffix_check(file_type)
         if partition is not None:
             raise DfxError(f"output '{file_type}': the outputs of a module group are all "
-                           f"for partition '{self.partition}', drop 'dfx_partition'")
+                           f"for its partition, drop 'dfx_partition'")
 
     def to_dict(self) -> dict[str, Any]:
         return {"module": {"partition": self.partition}}
+
+
+def _manifest_read(package: Path) -> Optional[dict]:
+    """Manifest of a platform package, None if there is no package yet"""
+    import json
+    import zipfile
+    if not package.exists():
+        return None
+    try:
+        with zipfile.ZipFile(package) as zf:
+            manifest = json.loads(zf.read(PACKAGE_MANIFEST))
+    except (OSError, zipfile.BadZipFile, KeyError, ValueError) as e:
+        raise DfxError(f"{package} is no DFX platform package: {e}")
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("partitions"), dict):
+        raise DfxError(f"{package} is no DFX platform package: bad {PACKAGE_MANIFEST}")
+    return manifest
+
+
+def module_platform_resolve(module: DfxModule, target: dict[str, Any],
+                            packages: list[Path],
+                            producers: dict[Path, tuple[dict[str, Any], DfxConfig]]
+                            ) -> tuple[DfxModule, dict[str, Any], str]:
+    """Fill what a module group takes from its platform
+
+    The platform is that of the output group of the project building the
+    package, or else the manifest of the package, which must exist then.
+
+    Args:
+        module: `dfx:` section of the module group
+        target: Target of the group, empty to take that of the platform
+        packages: Platform packages among the sources of its root partition
+        producers: Path of each package an output group of the project
+            builds, to the target and `dfx:` section of that group
+
+    Returns:
+        The section with its partition, the target, and the entity of the
+        partition if the package tells it, else an empty string
+
+    Raises:
+        DfxError: If the platform is unknown, or the partition is
+            missing or unknown
+    """
+    packages = list(dict.fromkeys(p.resolve() for p in packages))
+    if len(packages) != 1:
+        if target and module.partition is not None:
+            return module, target, ""
+        raise DfxError(f"the root partition must have one platform package (a {PLATFORM_TYPE} "
+                       f"source), found {len(packages)}")
+    package, = packages
+
+    entities: dict[str, str] = {}
+    if package in producers:
+        platform_target, platform = producers[package]
+        part = platform_target.get("part")
+        names = ([p.name for p in platform.partitions]
+                 if isinstance(platform, DfxPlatform) else [])
+    else:
+        manifest = _manifest_read(package)
+        if manifest is None:
+            if target and module.partition is not None:
+                return module, target, ""
+            raise DfxError(f"the platform package {package} does not exist yet, and no output "
+                           f"group of the project builds it: build the platform first")
+        part = manifest.get("part")
+        names = list(manifest["partitions"])
+        entities = {name: p.get("entity", "") for name, p in manifest["partitions"].items()
+                    if isinstance(p, dict)}
+
+    if not target:
+        if not part:
+            raise DfxError(f"the platform package {package} tells no part: give a 'target'")
+        target = {"part": part}
+
+    partition = module.partition
+    if partition is None:
+        if len(names) != 1:
+            raise DfxError(f"the platform has partitions {', '.join(names)}: name the one of "
+                           f"the module with 'dfx: {{partition: ...}}' in its root partition")
+        partition = names[0]
+    elif names and partition not in names:
+        raise DfxError(f"the platform has no partition '{partition}', only {', '.join(names)}")
+
+    return DfxModule(partition), target, entities.get(partition, "")

@@ -71,6 +71,29 @@ class PartitionTemplate:
 
         return file_types
 
+    def get_all_sources_of_type(self, file_type: str) -> list[SourceFile]:
+        """Sources of a type from every conditional branch
+
+        Args:
+            file_type: File type of the sources
+
+        Returns:
+            The sources, in declaration order
+        """
+        result = []
+
+        def collect_from_condition(condition: FilterCondition):
+            result.extend(s for s in condition.sources if s.file_type == file_type)
+            for nested_group in condition.groups:
+                for nested_condition in nested_group.conditions:
+                    collect_from_condition(nested_condition)
+
+        for group in self.groups:
+            for condition in group.conditions:
+                collect_from_condition(condition)
+
+        return result
+
     def has_deps(self) -> bool:
         """Whether any conditional branch declares dependencies
 

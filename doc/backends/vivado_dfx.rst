@@ -14,6 +14,11 @@ the rest keeps running. gbs builds such designs in two steps:
 Both may be output groups of one project file, or of different ones: a module
 build needs neither the sources nor the constraints of the static design.
 
+What makes a build a platform or a module is declared in its root partition,
+with the sources; output groups only list outputs. A flat design becomes a
+platform by adding a ``dfx`` section to its root partition, and a module is a
+root partition with the platform package among its sources:
+
 .. code-block:: yaml
 
    root:
@@ -23,6 +28,14 @@ build needs neither the sources nor the constraints of the static design.
        sources:
          - file_type: vhdl
            files: [top.vhd]
+       dfx:
+         partitions:
+           accelerator:
+             instance: shell/accel
+             region:
+               - SLICE_X38Y60:SLICE_X47Y119
+               - DSP48E2_X3Y24:DSP48E2_X4Y47
+             reference: mylib.rm_adder
 
      - name: subtractor
        deps:
@@ -37,14 +50,6 @@ build needs neither the sources nor the constraints of the static design.
        topcell: top
        target:
          part: xczu2eg-sfvc784-1-i
-       dfx:
-         partitions:
-           accelerator:
-             instance: shell/accel
-             region:
-               - SLICE_X38Y60:SLICE_X47Y119
-               - DSP48E2_X3Y24:DSP48E2_X4Y47
-             reference: mylib.rm_adder
        outputs:
          - {type: dfx-platform, path: platform/platform.zip}
          - {type: bitstream, path: full_adder.bit}
@@ -52,11 +57,6 @@ build needs neither the sources nor the constraints of the static design.
 
      - name: subtractor
        partition: subtractor
-       topcell: accel_rp
-       target:
-         part: xczu2eg-sfvc784-1-i
-       dfx:
-         partition: accelerator
        outputs:
          - {type: partial-bitstream, path: subtractor_partial.bit}
 
@@ -70,8 +70,8 @@ built first.
 Platforms
 ---------
 
-The ``dfx`` section of a platform has ``partitions``, which maps a name to each
-reconfigurable partition:
+The ``dfx`` section of the root partition of a platform has ``partitions``,
+which maps a name to each reconfigurable partition:
 
 - ``instance`` (optional): path of the reconfigurable cell below the topcell,
   as Vivado writes it (``shell/accel``). Left out, gbs finds the cell after
@@ -104,11 +104,12 @@ is the ``region``:
 
 .. code-block:: yaml
 
-   partitions:
-     accelerator:
-       instance: shell/accel
-       file: accelerator.dfx.yaml
-       reference: mylib.rm_adder
+   dfx:
+     partitions:
+       accelerator:
+         instance: shell/accel
+         file: accelerator.dfx.yaml
+         reference: mylib.rm_adder
 
 The path is relative to the project file. A key may be in the file or in the
 project, not both. Changing the file rebuilds the platform, as changing the
@@ -136,12 +137,31 @@ boot with.
 Modules
 -------
 
-The ``dfx`` section of a module has ``partition``, the name of the partition of
-the platform. The root partition of the group has the sources of the module,
-and the platform package, of type ``dfx-platform``. The module is synthesized
-with the entity of the partition as top, whatever the topcell of the group:
-that entity may be a wrapper a plugin generates around the module. XDC files of the root partition are read for the synthesis
-of the module, out of context.
+The root partition of a module group has the sources of the module and the
+platform package, of type ``dfx-platform``. The group needs no ``topcell`` and
+no ``target``:
+
+- The part is that of the platform: of the group of the project building the
+  package, or else from the manifest of the package. A ``target`` may still be
+  given; gbs checks it matches the platform.
+- The module is synthesized with the entity of the partition as top, whatever
+  the topcell of the group: that entity may be a wrapper a plugin generates
+  around the module.
+- The partition is the only one of the platform. For a platform with several,
+  a ``dfx`` section in the root partition names it:
+
+  .. code-block:: yaml
+
+     root:
+       - name: subtractor
+         deps: [mylib.rm_subtractor]
+         sources:
+           - {file_type: dfx-platform, files: [platform/platform.zip]}
+         dfx:
+           partition: accelerator
+
+XDC files of the root partition are read for the synthesis of the module, out
+of context.
 
 Outputs:
 
@@ -256,13 +276,11 @@ A module project then has a single root partition and a single output group:
 
    output:
      - name: subtractor
-       topcell: accel_rp
-       target:
-         part: xczu2eg-sfvc784-1-i
-       dfx:
-         partition: accelerator
        outputs:
          - {type: partial-bitstream, path: subtractor_partial.bit}
+
+The part and the partition come from the manifest of the package, which must
+exist when the project is loaded.
 
 ``gbs project build`` there builds the module only: the platform package is a
 plain source, never rebuilt from this project. When the platform changes, build
