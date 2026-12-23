@@ -3,11 +3,32 @@
 Generates JUnit XML output from suite results for CI/CD integration.
 """
 
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from datetime import datetime
 
 from ..model import SuiteResult, ProjectStatus
+
+# Terminal control sequences: CSI (colors, cursor), OSC (titles,
+# hyperlinks), then two-character escapes.
+_TERMINAL_SEQUENCE = re.compile(
+    r'\x1b(?:\[[0-?]*[ -/]*[@-~]'
+    r'|\][^\x07\x1b]*(?:\x07|\x1b\\)'
+    r'|[ -/]*[0-Z\\^-~])')
+
+# Complement of the Char production of XML 1.0
+_XML_INVALID = re.compile(
+    '[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]')
+
+
+def _xml_text(text: str) -> str:
+    """Make tool output representable in an XML 1.0 document
+
+    Terminal control sequences are dropped. Any other character XML
+    cannot carry, even escaped, becomes U+FFFD.
+    """
+    return _XML_INVALID.sub('\ufffd', _TERMINAL_SEQUENCE.sub('', text))
 
 
 def write_junit_xml(result: SuiteResult, output_path: Path) -> None:
@@ -115,6 +136,13 @@ def write_junit_xml(result: SuiteResult, output_path: Path) -> None:
         if project_result.log_file:
             system_out = ET.SubElement(testcase, 'system-out')
             system_out.text = f"Log file: {project_result.log_file}"
+
+    # ElementTree serializes invalid characters without complaint
+    for element in testsuites.iter():
+        if element.text:
+            element.text = _xml_text(element.text)
+        for name, value in element.items():
+            element.set(name, _xml_text(value))
 
     # Write XML to file
     tree = ET.ElementTree(testsuites)
