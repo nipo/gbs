@@ -240,9 +240,11 @@ What the designer writes:
 What the plugin generates and does:
 
 - ``mylib.accel_rp``, the RP: gates on the streams, which close at packet
-  boundaries so that no packet is cut, gates holding plain outputs at rest, a
-  sequencer holding the RM in reset while it is reconfigured, and control
-  registers compatible with the Linux ``xlnx,pr-decoupler`` driver. Inside is
+  boundaries so that no packet is cut, gates on AXI4-MM ports, which close
+  between transactions, gates holding plain outputs at rest, a sequencer
+  holding the RM in reset while it is reconfigured, and control registers.
+  Their driver, NSL's Linux ``nsl,dfx-decoupler`` FPGA bridge, lets the
+  kernel reconfigure the RP only once it reports decoupled. Inside is
   the reconfigurable cell, instance ``rm``. The plugin registers its entity
   (``BuildContext.dfx_cell_register()``), so the ``instance`` of the partition
   may be left out.
@@ -258,7 +260,8 @@ interface option ``shutdown: true`` gives it a shutdown request and
 acknowledge. The control registers also hold the platform ID, which tells
 whether a partial bitstream fits the running platform (see `Matching
 Bitstreams`_). The plugin documentation has the details: keys, ports,
-``control`` modes, timeouts and registers.
+``control`` modes, the policy of each stream gate (hold or drop) and
+registers.
 
 Plugins
 ~~~~~~~
