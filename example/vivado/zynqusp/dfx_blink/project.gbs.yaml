@@ -18,8 +18,16 @@ root:
       - file_type: xilinx-xdc
         files:
           - pinout.xdc
+    # What makes it a platform: the slot is a reconfigurable partition
+    dfx:
+      partitions:
+        blinker:
+          instance: slot
+          region:
+            - SLICE_X38Y60:SLICE_X47Y119
+          reference: dfx_blink.slow
 
-  # Fast blinker, built on the platform package
+  # Fast blinker, built on the platform package: a module
   - name: fast
     deps:
       - dfx_blink.fast
@@ -35,26 +43,15 @@ output:
     topcell: boundary
     target:
       part: xczu2eg-sfvc784-1-i
-    dfx:
-      partitions:
-        blinker:
-          instance: slot
-          region:
-            - SLICE_X38Y60:SLICE_X47Y119
-          reference: dfx_blink.slow
     outputs:
       - {type: dfx-platform, path: platform/platform.zip}
       - {type: bitstream, path: full_slow.bit}
       - {type: partial-bitstream, path: slow_partial.bit}
 
-  # Built for each module
+  # Built for each module: part, partition and top cell come from the
+  # platform package
   - name: fast
     partition: fast
-    topcell: blinker
-    target:
-      part: xczu2eg-sfvc784-1-i
-    dfx:
-      partition: blinker
     outputs:
       - {type: partial-bitstream, path: fast_partial.bit}
       - {type: bitstream, path: full_fast.bit}
