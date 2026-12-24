@@ -2,13 +2,28 @@ Vivado DFX (Partial Reconfiguration)
 ====================================
 
 With Dynamic Function eXchange (DFX), parts of the FPGA are reconfigured while
-the rest keeps running. gbs builds such designs in two steps:
+the rest keeps running. Two words describe such a design:
 
-1. A **platform** build, done once: the static design, with a reference module
-   in each reconfigurable partition. It gives a full bitstream to boot from, and
+- A **reconfigurable partition (RP)** is a slot of the static design: a
+  region of the FPGA, and the cell of the design placed there. The static
+  design instantiates it, and it does not change.
+- A **reconfigurable module (RM)** is one function that can be loaded into
+  that slot: an adder, a subtractor... The designer writes RMs. Each one has
+  the ports of the RP's cell.
+
+Between the static design and the RMs, something has to isolate the cell
+while it is reconfigured, reset it afterwards, and give every RM the same
+ports. That boundary can be written by hand (see `Writing the Design`_) or
+generated from a description of the interface by a plugin (see `Generated
+Boundary`_), which is the easy way.
+
+gbs builds such designs in two steps:
+
+1. A **platform** build, done once: the static design, with a reference RM
+   in each RP. It gives a full bitstream to boot from, and
    a platform package (``dfx-platform``) with what module builds need.
-2. **Module** builds, done for every new module: one module for one partition,
-   from the platform package and the sources of the module only. Each gives a
+2. **Module** builds, done for every new RM: one RM for one RP, from the
+   platform package and the sources of the RM only. Each gives a
    partial bitstream to load at run time.
 
 Both may be output groups of one project file, or of different ones: a module
@@ -184,58 +199,66 @@ them. ``pr_verify`` then compares the result with the platform implementation.
 Generated Boundary
 ------------------
 
-Writing the boundary of a partition by hand is described below. Instead, with
-the NSL gbs plugin, a description of its interface makes it:
+With the NSL gbs plugin, the designer describes the interface of the RP in
+its file, and writes the RMs; the plugin generates the RP and makes every RM
+fit it.
 
-.. code-block:: yaml
+What the designer writes:
 
-   # accelerator.dfx.yaml
-   region:
-     - SLICE_X38Y60:SLICE_X47Y119
-   interface:
-     library: mylib           # library of the generated units (default work)
-     entity: accel_rp         # what the static design instantiates
-     module: accel_module     # what every module implements, NSL records
-     control: bus             # bus (default), signal or none
-     ports:
-       in:  {axi4-stream: in, bytes: 3, last: true}
-       out: {axi4-stream: out, bytes: 3, last: true}
-       irq: out                 # std_ulogic; "in 4": std_ulogic_vector
+1. The ``interface`` of the partition file:
 
-The file is declared as a repository with the ``nsl-dfx-partition`` loader,
-which generates these partitions:
+   .. code-block:: yaml
 
-- ``mylib.accel_rp``: the entity the static design instantiates, with the
-  ports of the module. Inside, the reconfigurable cell ``rm`` and, depending
-  on ``control``, the logic isolating it while it is reconfigured. The plugin
-  registers the entity of ``rm`` (``BuildContext.dfx_cell_register()``), so
-  that the ``instance`` of the partition can be left out.
-- ``mylib.accel_rp_rm``: the reconfigurable cell, top of module builds.
-  Module partitions depend on it and define entity ``accel_module``, with
-  NSL record ports.
-- ``mylib.accel_rp_control``: the control registers, an AXI4-Lite slave.
-- ``mylib.accel_rp_pkg``: the components and configuration of the others.
+      # accelerator.dfx.yaml
+      region:
+        - SLICE_X38Y60:SLICE_X47Y119
+      interface:
+        library: mylib           # library of the generated units and of the RMs
+        entity: accel_rp         # the RP, what the static design instantiates
+        module: accel_module     # the entity every RM implements
+        ports:                   # directions seen from the RM
+          in:  {axi4-stream: in, bytes: 3, last: true}
+          out: {axi4-stream: out, bytes: 3, last: true}
+          irq: out               # std_ulogic; "in 4": std_ulogic_vector
 
-``control`` says where the control registers go:
+2. The RMs: each one a gbs partition defining entity ``accel_module``, with
+   NSL record ports (``in_i : master_t``, ``in_o : slave_t``, ``irq_o``...),
+   any generics having defaults.
 
-- ``bus``: inside ``accel_rp``, which has their AXI4-Lite port.
-- ``signal``: ``accel_rp`` has a ``decouple_i`` input and ``decoupled_o``
-  output; the design instantiates ``accel_rp_control`` where it likes and
-  connects them.
-- ``none``: ``accel_rp`` has no isolation logic. The design instantiates
-  ``accel_rp_control`` and makes the partition safe to reconfigure its own
-  way, as when the partition is a unit of a CPU, which software stops using.
+3. An instance of ``accel_rp`` in the static design, with the same ports plus
+   those of its control registers (an AXI4-Lite port, by default).
 
-``entity`` may name another library (``lib.entity``): the partition then
-takes the place of an entity of that library, such as a unit of a core.
+4. The file declared as a repository, in the platform project and in module
+   projects:
 
-The control registers are a decouple bit, compatible with the Linux
-``xlnx,pr-decoupler`` driver, and the platform ID: gbs writes the USERID of
-the platform as ``USR_ACCESS`` of the bitstreams, which the controller reads
-back. Comparing it with the ``UserID`` of a partial bitstream before loading
-it tells whether they fit. The device has one ``USR_ACCESS``: with several
-partitions, one controller reads it (generic ``platform_id_c``). The plugin
-documentation has the details.
+   .. code-block:: yaml
+
+      repositories:
+        - path: accelerator.dfx.yaml
+          loader: nsl-dfx-partition
+
+What the plugin generates and does:
+
+- ``mylib.accel_rp``, the RP: gates on the streams, which close at packet
+  boundaries so that no packet is cut, gates holding plain outputs at rest, a
+  sequencer holding the RM in reset while it is reconfigured, and control
+  registers compatible with the Linux ``xlnx,pr-decoupler`` driver. Inside is
+  the reconfigurable cell, instance ``rm``. The plugin registers its entity
+  (``BuildContext.dfx_cell_register()``), so the ``instance`` of the partition
+  may be left out.
+- ``mylib.accel_rp_rm``, the reconfigurable cell, top of module builds: flat
+  ports, which a black box needs, converted to records around the RM. This is
+  the cell an RM is placed in, not the RM itself.
+- ``mylib.accel_rp_control`` (the control registers, for use outside the RP)
+  and ``mylib.accel_rp_pkg`` (stream configurations and components).
+
+An RM that holds work across packets (it took a request and has not
+answered it yet) may ask to be stopped cleanly before it is swapped: the
+interface option ``shutdown: true`` gives it a shutdown request and
+acknowledge. The control registers also hold the platform ID, which tells
+whether a partial bitstream fits the running platform (see `Matching
+Bitstreams`_). The plugin documentation has the details: keys, ports,
+``control`` modes, timeouts and registers.
 
 Plugins
 ~~~~~~~
