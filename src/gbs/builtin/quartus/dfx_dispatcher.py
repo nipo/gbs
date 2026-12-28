@@ -14,7 +14,7 @@ from ...project.dfx import PLATFORM_TYPE
 from ..dfx_sources import reference_sources
 from . import dfx_task
 from .dfx_task import (
-    MANIFEST, RAW_PARTIAL, REFERENCE_QDB, STATIC_QDB, VERSION, ReconfigurableCell,
+    INSTANCES, MANIFEST, RAW_PARTIAL, REFERENCE_QDB, STATIC_QDB, VERSION, ReconfigurableCell,
 )
 from .dispatcher import QuartusDispatcher
 
@@ -81,24 +81,26 @@ class QuartusDfxPlatformDispatcher(_DfxDispatcher):
     def _cells_create(self) -> None:
         entities = self.context.dfx_cells
         for name, p in self.partitions.items():
-            if not p["instance"]:
-                raise ConfigurationError(
-                    f"DFX partition '{name}': Quartus needs its 'instance', the path of the "
-                    f"reconfigurable cell below the topcell")
             entity = (entities.get(Path(p["file"]).resolve(), "") if p.get("file") else "")
+            if not p["instance"] and not entity:
+                raise ConfigurationError(
+                    f"DFX partition '{name}' needs its 'instance', the path of the "
+                    f"reconfigurable cell below the topcell: no plugin told its entity")
             self.cells.append(
                 ReconfigurableCell(name, p["instance"], tuple(p["region"]), entity))
 
-    def _assignments(self) -> list[str]:
-        return dfx_task.base_assignments(self.cells)
+    def _setup_create(self, **kwargs):
+        return dfx_task.PlatformProjectSetup(cells=self.cells, **kwargs)
 
     async def _task_graph_create(self) -> None:
         self._cells_create()
         await super()._task_graph_create()
+        directory = self.context.output_path / "dfx"
+        instances = self._resource(directory / "instances.json", INSTANCES)
+        self._setup_task.add_output(instances)
         if self._asm_task is None:
             return
 
-        directory = self.context.output_path / "dfx"
         fitted = next(iter(self._fit_task.outputs))
         static = self._resource(directory / "static.qdb", STATIC_QDB)
         version = self._resource(directory / "quartus_version.txt", VERSION)
@@ -115,7 +117,8 @@ class QuartusDfxPlatformDispatcher(_DfxDispatcher):
                 for name, p in self.partitions.items() if p.get("file")}
             dfx_task.PlatformPackage(
                 self, self.device, self.context.get_topcell(), self.cells, descriptions,
-                inputs=[static, version, *references], outputs=packages)
+                inputs=[static, version, instances, *references],
+                outputs=packages)
         self._partials_create([c.name for c in self.cells])
 
     async def _sources_hookup(self) -> None:

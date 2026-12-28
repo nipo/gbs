@@ -75,10 +75,6 @@ class QuartusDispatcher(BaseDispatcher):
         self.__staged_ip_dirs: dict[Path, Resource] = {}
         self._project_export_paths = set()
 
-    def _assignments(self) -> list[str]:
-        """Lines of the .qsf the flow needs besides sources"""
-        return []
-
     def _setup_create(self, **kwargs) -> task.ProjectSetup:
         """Create the task writing the project files"""
         return task.ProjectSetup(**kwargs)
@@ -366,7 +362,6 @@ class QuartusDispatcher(BaseDispatcher):
             project_name=self.project_name,
             inputs=[],
             outputs=[qpf_resource, qsf_resource],
-            assignments=self._assignments(),
         )
         self.attach_definition_dependencies(self._setup_task)
 

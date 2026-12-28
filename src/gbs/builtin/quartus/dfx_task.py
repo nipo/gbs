@@ -17,14 +17,14 @@ import hashlib
 import json
 import re
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ...build.task import BuildError, Task
 from ...project.dfx import PACKAGE_MANIFEST, PLATFORM_TYPE
 from .task import ProjectSetup, QuartusSubprocess
 
-__all__ = ["ReconfigurableCell", "Platform", "StaticExport", "PlatformPackage",
+__all__ = ["ReconfigurableCell", "Platform", "PlatformProjectSetup", "StaticExport", "PlatformPackage",
            "PlatformUnpack", "ModuleProjectSetup", "PartialCheck", "base_assignments",
            "module_assignments", "hierarchy_path", "regions_parse"]
 
@@ -33,6 +33,7 @@ REFERENCE_QDB = "quartus-dfx-reference-qdb"
 MANIFEST = "quartus-dfx-manifest"
 VERSION = "quartus-dfx-version"
 RAW_PARTIAL = "quartus-dfx-partial-rbf"
+INSTANCES = "quartus-dfx-instances"
 
 PLATFORM_FORMAT = 1
 PLATFORM_TOOL = "quartus"
@@ -184,6 +185,20 @@ def _tagged(resources, file_type: str, partition: str | None = None) -> Path:
     return resource.path
 
 
+# Instances of each entity of a synthesized design, one line per entity
+_LOCATE = """\
+load_package design
+project_open {revision} -revision {revision}
+design::load_design -snapshot synthesized
+set out [open {{{result}}} w]
+foreach entity {{{entities}}} {{
+    puts $out [join [design::get_instances -entity $entity] "\\t"]
+}}
+close $out
+project_close
+"""
+
+
 class _QuartusCommand(Task):
     """Task running Quartus executables of its choice"""
 
@@ -203,6 +218,61 @@ class _QuartusCommand(Task):
                 tool=executable,
                 message=f"{executable} failed with return code {process.returncode}")
         return lines
+
+
+class PlatformProjectSetup(ProjectSetup, _QuartusCommand):
+    """Project of the base revision
+
+    Partitions are assigned to instances. For those the project does not
+    tell the instance of, the design is synthesized a first time, in a
+    revision of its own, to find that of the entity.
+    """
+
+    REVISION = "locate"
+
+    def __init__(self, *args, cells: list[ReconfigurableCell], **kwargs):
+        super().__init__(*args, **kwargs)
+        self.cells = cells
+
+    async def _locate(self, entities: list[str]) -> list[str]:
+        directory = self.dispatcher.context.output_path.absolute()
+        project_name, self.project_name = self.project_name, self.REVISION
+        try:
+            await super().work()
+        finally:
+            self.project_name = project_name
+        result = directory / "locate.txt"
+        result.unlink(missing_ok=True)
+        script = directory / "locate.tcl"
+        script.write_text(_LOCATE.format(revision=self.REVISION, result=result,
+                                         entities=" ".join(entities)))
+        await self.command_run("quartus_syn", self.REVISION)
+        await self.command_run("quartus_cdb", "-t", str(script))
+        found = [line.split("\t") if line else [] for line in result.read_text().split("\n")]
+        instances = []
+        for entity, candidates in zip(entities, found):
+            if len(candidates) != 1:
+                raise BuildError(
+                    f"entity {entity} has {len(candidates)} instances in the static design"
+                    + (f" ({', '.join(candidates)})" if candidates else "")
+                    + ": give the 'instance' of its DFX partition")
+            instances.append(candidates[0].replace("|", "/"))
+        return instances
+
+    async def work(self) -> None:
+        missing = [c for c in self.cells if not c.instance]
+        if missing:
+            instances = dict(zip((c.name for c in missing),
+                                 await self._locate([c.entity for c in missing])))
+            self.cells = [replace(c, instance=instances.get(c.name, c.instance))
+                          for c in self.cells]
+            for name, instance in instances.items():
+                self.info(f"Partition {name} is {instance}")
+        path = _tagged(self.outputs, INSTANCES)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({c.name: c.instance for c in self.cells}, indent=2) + "\n")
+        self.assignments = base_assignments(self.cells)
+        await super().work()
 
 
 class StaticExport(_QuartusCommand):
@@ -251,6 +321,7 @@ class PlatformPackage(Task):
 
     async def work(self) -> None:
         static = _tagged(self.inputs, STATIC_QDB)
+        instances = json.loads(_tagged(self.inputs, INSTANCES).read_text())
         with open(static, "rb") as f:
             digest = hashlib.file_digest(f, "sha256").hexdigest()
         manifest = {
@@ -261,7 +332,7 @@ class PlatformPackage(Task):
             "quartus": _tagged(self.inputs, VERSION).read_text().strip(),
             "static": digest,
             "partitions": {
-                c.name: {"instance": c.instance, "region": list(c.region), "entity": c.entity}
+                c.name: {"instance": instances[c.name], "region": list(c.region), "entity": c.entity}
                 for c in self.cells},
         }
         for output in self.outputs:

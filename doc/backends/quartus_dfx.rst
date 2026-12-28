@@ -49,7 +49,9 @@ What differs from Vivado
   partitions must not overlap, so leave room between them.
 
 ``instance``
-  Required, below the topcell, with slashes.
+  Below the topcell, with slashes. It may be left out when a plugin
+  generating the partition told its entity: gbs then synthesizes the
+  design twice, the first time to find the instance.
 
 ``constraints``
   SDC files.

@@ -346,7 +346,6 @@ class ProjectSetup(Task):
         project_name: str,
         inputs: list,
         outputs: list,
-        assignments: list[str] = (),
     ):
         super().__init__(
             dispatcher=dispatcher,
@@ -360,7 +359,7 @@ class ProjectSetup(Task):
         self.project_name = project_name
         # Lines of the .qsf a flow needs, before any source: constraints
         # of an imported partition must come ahead of those of the project
-        self.assignments = list(assignments)
+        self.assignments: list[str] = []
 
     def topcell_get(self) -> str:
         return self.dispatcher.context.get_topcell()

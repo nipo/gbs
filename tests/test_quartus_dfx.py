@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from gbs.build.context import BuildContext
 from gbs.build.task import BuildError
 from gbs.builtin.quartus import dfx_task
 from gbs.builtin.quartus.backend import QuartusBackend
@@ -99,7 +100,13 @@ def put(*names):
 if tool == "quartus_syn": put("syn.rpt", "syn.summary")
 if tool == "quartus_fit": put("fit.rpt", "fit.summary", "pin")
 if tool == "quartus_sta": put("sta.rpt", "sta.summary")
-if tool == "quartus_cdb":
+if tool == "quartus_cdb" and args[0] == "-t":
+    script = pathlib.Path(args[1]).read_text()
+    entities = re.search(r"foreach entity {(.*)}", script).group(1).split()
+    found = @INSTANCES@
+    pathlib.Path(re.search(r"open {(.*)} w", script).group(1)).write_text(
+        "".join("\t".join(found.get(e, [])) + "\n" for e in entities))
+elif tool == "quartus_cdb":
     pathlib.Path(args[args.index("--file") + 1]).write_text(args[args.index("--export_block") + 1])
 if tool == "quartus_asm":
     put("sof", "asm.rpt", "flow.rpt")
@@ -110,7 +117,8 @@ if tool == "quartus_asm":
 """
 
 
-def project_make(tmp_path, edit=lambda s: s, magic="0x97566593", edition="Pro Edition"):
+def project_make(tmp_path, edit=lambda s: s, magic="0x97566593", edition="Pro Edition",
+                 instances=()):
     for name, content in FILES.items():
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -119,7 +127,8 @@ def project_make(tmp_path, edit=lambda s: s, magic="0x97566593", edition="Pro Ed
     bin_dir.mkdir(parents=True, exist_ok=True)
     for tool in ("sh", "syn", "map", "fit", "sta", "asm", "cdb"):
         path = bin_dir / f"quartus_{tool}"
-        path.write_text(FAKE.replace("@MAGIC@", magic).replace("@EDITION@", edition))
+        path.write_text(FAKE.replace("@MAGIC@", magic).replace("@EDITION@", edition)
+                        .replace("@INSTANCES@", repr(dict(instances))))
         path.chmod(0o755)
     (tmp_path / "project.gbs.yaml").write_text(edit(PROJECT))
     config = GBSConfig(tools=[
@@ -228,10 +237,53 @@ async def test_needs_pro(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_needs_instance(tmp_path):
+async def test_needs_instance_or_entity(tmp_path):
     with pytest.raises(Exception, match="needs its 'instance'"):
         await build(tmp_path, "platform",
                     edit=lambda s: s.replace("          instance: shell/slot\n", ""))
+
+
+def slot_file(monkeypatch, tmp_path):
+    """The slot partition described in a file, its entity told by a plugin"""
+    description = tmp_path / "slot.yaml"
+    description.write_text("region: X10_Y20:X59_Y79\n")
+    create = BuildContext.__init__
+
+    def register(self, *args, **kwargs):
+        create(self, *args, **kwargs)
+        self.dfx_cell_register(description, "slot_rm")
+
+    monkeypatch.setattr(BuildContext, "__init__", register)
+    return lambda s: s.replace("""          instance: shell/slot
+          region: X10_Y20:X59_Y79
+""", "          file: slot.yaml\n")
+
+
+@pytest.mark.asyncio
+async def test_instance_found_by_entity(tmp_path, monkeypatch):
+    edit = slot_file(monkeypatch, tmp_path)
+    await build(tmp_path, "platform", edit=edit, instances={"slot_rm": ["shell|x|rm"]})
+
+    base = qsf(tmp_path, "platform")
+    assert 'PARTITION slot -to "shell|x|rm"' in base
+    assert 'PARTITION other -to "shell|other"' in base
+    # The first synthesis has no partitions yet
+    first = (tmp_path / "gbs-build/platform/locate.qsf").read_text()
+    assert "zeta.vhd" in first and "PARTITION" not in first
+    with zipfile.ZipFile(tmp_path / "build/platform.zip") as zf:
+        partitions = json.loads(zf.read("manifest.json"))["partitions"]
+    assert partitions["slot"]["instance"] == "shell/x/rm"
+    assert partitions["slot"]["entity"] == "slot_rm"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("found, message", [([], "has 0 instances"), (["a", "b"], "(a, b)")])
+async def test_instance_must_be_unique(tmp_path, monkeypatch, found, message):
+    edit = slot_file(monkeypatch, tmp_path)
+    with pytest.raises(BuildError) as error:
+        await build(tmp_path, "platform", edit=edit, instances={"slot_rm": found})
+
+    assert message in f"{error.value} {error.value.report}"
 
 
 @pytest.mark.asyncio
