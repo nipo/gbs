@@ -112,8 +112,9 @@ if tool == "quartus_asm":
     put("sof", "asm.rpt", "flow.rpt")
     qsf = pathlib.Path("project.qsf").read_text()
     for name in re.findall(r"-name PARTITION (\S+)", qsf):
-        words = [@MAGIC@, 0, 0, 0x5052]
-        (out / f"project.{name}.rbf").write_bytes(struct.pack("<4I", *words))
+        # As Quartus 26.3 writes it
+        header = struct.pack("<3I4s", @MAGIC@, 0, 0x73000, b"PR")
+        (out / f"project.{name}.rbf").write_bytes(header)
 """
 
 

@@ -41,9 +41,10 @@ PACKAGE_STATIC = "static.qdb"
 PACKAGE_REFERENCE = "reference.qdb"
 PACKAGE_DESCRIPTION = "description.yaml"
 
-# Words of a partial bitstream (UG-20136, bitstream compatibility)
-PARTIAL_MAGIC = 0x97566593
-PARTIAL_MARK = 0x5052
+# Header of a partial bitstream (UG 683834, bitstream compatibility):
+# word 0x97566593, and the letters PR at 0xc
+PARTIAL_MAGIC = bytes.fromhex("93655697")
+PARTIAL_MARK = b"PR"
 
 _REGION = re.compile(r"X(\d+)_Y(\d+):X(\d+)_Y(\d+)")
 
@@ -436,8 +437,7 @@ class PartialCheck(Task):
     async def work(self) -> None:
         source = _tagged(self.inputs, RAW_PARTIAL)
         content = source.read_bytes()
-        words = [int.from_bytes(content[i:i + 4], "little") for i in (0, 12)]
-        if words[0] != PARTIAL_MAGIC or (words[1] & 0xffff) != PARTIAL_MARK:
+        if not content.startswith(PARTIAL_MAGIC) or content[12:14] != PARTIAL_MARK:
             raise BuildError(f"{source} is no partial bitstream: loading it would "
                              f"reconfigure the whole device")
         for output in self.outputs:
