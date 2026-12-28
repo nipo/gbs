@@ -207,8 +207,9 @@ need no ``topcell`` and no ``target``: they come from the platform.
 
 A partition may read its region from a YAML file of its own, given as
 ``file``. In a platform with several partitions, ``dfx_partition`` tells which
-one a ``partial-bitstream`` output is for. The :doc:`Vivado backend
-<backends/vivado>` supports this section, see :doc:`backends/vivado_dfx`.
+one a ``partial-bitstream`` output is for. The Vivado and Quartus Prime Pro
+backends support this section, see :doc:`backends/vivado_dfx` and
+:doc:`backends/quartus_dfx`.
 
 Output Groups
 -------------

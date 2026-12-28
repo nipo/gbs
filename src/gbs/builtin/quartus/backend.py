@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from ...base import BaseBackend
-from .passes import QuartusSynthesizePass
+from .passes import QuartusDfxPass, QuartusSynthesizePass
 
 
 class QuartusBackend(BaseBackend):
@@ -27,13 +27,14 @@ class QuartusBackend(BaseBackend):
         """Contribute Quartus passes based on desired outputs"""
         passes = []
 
-        quartus_types = QuartusSynthesizePass.output_types
+        cls = QuartusDfxPass if config.get("dfx") else QuartusSynthesizePass
+        quartus_types = cls.output_types
         if output_types & quartus_types:
             target = config.get("target", {})
             part = target.get("part")
             if not part:
                 self.logger.warning("Quartus backend skipped: no part selected")
                 return []
-            passes.append(QuartusSynthesizePass(config, project_config, gbs_config))
+            passes.append(cls(config, project_config, gbs_config))
 
         return passes

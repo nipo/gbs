@@ -357,9 +357,15 @@ class ProjectSetup(Task):
         self.device = device
         self.vhdl_std = vhdl_std
         self.project_name = project_name
+        # Lines of the .qsf a flow needs, before any source: constraints
+        # of an imported partition must come ahead of those of the project
+        self.assignments: list[str] = []
+
+    def topcell_get(self) -> str:
+        return self.dispatcher.context.get_topcell()
 
     async def work(self) -> None:
-        topcell = self.dispatcher.context.get_topcell()
+        topcell = self.topcell_get()
         output_dir = self.dispatcher.context.output_path
         output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -383,6 +389,7 @@ class ProjectSetup(Task):
         }
         vhdl_version = vhdl_version_map.get(self.vhdl_std, "VHDL_1993")
         lines.append(f'set_global_assignment -name VHDL_INPUT_VERSION {vhdl_version}')
+        lines.extend(self.assignments)
 
         # Add source files. QIP_FILE must be emitted before SDC_FILE: Quartus
         # sources each IP core's own embedded SDC (which creates that core's

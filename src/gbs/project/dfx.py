@@ -102,7 +102,8 @@ class DfxPartition:
         name: Partition name, used in reports, file names and outputs
         instance: Cell path below the topcell, as Vivado spells it, or
             empty to find it in the static design
-        region: Device site or clock region ranges reserved for it
+        region: Ranges of the device reserved for it: sites or clock
+            regions for Vivado, coordinates for Quartus
         reference: gbs partition (library.partition) of the module the
             static design is implemented with, or the name of a root
             partition of the project
@@ -118,7 +119,8 @@ class DfxPartition:
 
     _INSTANCE = re.compile(r"[^\s{}\\\"$;]+")
     _SITE = r"[A-Z][A-Z0-9_]*_X\d+Y\d+"
-    _RANGE = re.compile(rf"{_SITE}(:{_SITE})?")
+    # Vivado sites or clock regions, or corners on the Quartus chip planner
+    _RANGE = re.compile(rf"{_SITE}(:{_SITE})?|X\d+_Y\d+:X\d+_Y\d+")
     # library.partition, or the name of a root partition of the project
     _SOURCE = re.compile(r"[^\s.]+(\.[^\s.]+)?")
     _KEYS = {"instance", "region", "reference", "constraints", "file"}
@@ -198,7 +200,8 @@ class DfxPartition:
         for item in region:
             if not isinstance(item, str) or not cls._RANGE.fullmatch(item):
                 raise DfxError(f"{where}: invalid region {item!r}, expected a range "
-                               f"such as SLICE_X38Y60:SLICE_X47Y119")
+                               f"such as SLICE_X38Y60:SLICE_X47Y119 (Vivado) or "
+                               f"X10_Y20:X59_Y79 (Quartus)")
 
         reference = data["reference"]
         if not isinstance(reference, str) or not cls._SOURCE.fullmatch(reference):

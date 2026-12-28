@@ -7,6 +7,7 @@ from pathlib import Path
 from ...base import BasePass
 from ...protocol import Dispatcher
 from ...utils import expand_path
+from .dfx_dispatcher import QuartusDfxModuleDispatcher, QuartusDfxPlatformDispatcher
 from .dispatcher import QuartusDispatcher
 
 
@@ -137,6 +138,34 @@ class QuartusSynthesizePass(BasePass):
             vhdl_std=vhdl_std,
             target=target,
             tool=tool,
+        )]
+
+
+class QuartusDfxPass(QuartusSynthesizePass):
+    """Pass running the partial reconfiguration flow
+
+    Takes the place of QuartusSynthesizePass for the output groups with a
+    `dfx` section. A platform group builds the static design with a
+    reference module in each partition, and packages it (dfx-platform).
+    A module group builds a partial bitstream on such a package.
+    """
+    name = "quartus-dfx"
+    input_types = QuartusSynthesizePass.input_types | {"dfx-platform"}
+    output_types = QuartusSynthesizePass.output_types | {"partial-bitstream", "dfx-platform"}
+    implements_dfx = True
+
+    def dispatchers(self, context) -> list[Dispatcher]:
+        dfx = self.config["dfx"]
+        if "platform" in dfx:
+            cls, kwargs = QuartusDfxPlatformDispatcher, {"platform": dfx["platform"]}
+        else:
+            cls, kwargs = QuartusDfxModuleDispatcher, {"module": dfx["module"]}
+        return [cls(
+            context,
+            **kwargs,
+            vhdl_std=self.config.get("vhdl_standard", "1993"),
+            target=self.config["target"],
+            tool=self.resolve_tool_identifier("quartus"),
         )]
 
 

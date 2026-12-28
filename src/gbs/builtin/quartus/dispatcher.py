@@ -42,14 +42,23 @@ class QuartusDispatcher(BaseDispatcher):
        - Produces .jam STAPL
     """
 
+    # Outputs that need the design built, rather than the project only
+    SYNTHESIS_TYPES = (
+        "quartus-sof", "quartus-jam", "quartus-rbf",
+        "quartus-hps-sof", "quartus-hps-jam", "quartus-hps-rbf",
+        "quartus-hps-periph-rbf", "quartus-core-rbf",
+        "quartus-synthesis-report", "quartus-pnr-report", "timing-summary",
+    )
+
     def __init__(
             self,
             context: BuildContext,
             vhdl_std: str,
             tool: str,
             target: dict[str, str] = {},
+            name: str = "quartus",
     ):
-        super().__init__(context, "quartus", tool_name=tool)
+        super().__init__(context, name, tool_name=tool)
         self.project_name = "project"
         self.target = target
         self.device = target["part"]
@@ -59,11 +68,16 @@ class QuartusDispatcher(BaseDispatcher):
         self._map_task = None
         self._fit_task = None
         self._sta_task = None
+        self._asm_task = None
         self._qsys_qip = {}
         self._qsys_scripts = {}
         self.__qsys_generated_dirs = []
         self.__staged_ip_dirs: dict[Path, Resource] = {}
         self._project_export_paths = set()
+
+    def _setup_create(self, **kwargs) -> task.ProjectSetup:
+        """Create the task writing the project files"""
+        return task.ProjectSetup(**kwargs)
 
     def _get_quartus_bin(self) -> Path:
         """Get path to quartus bin directory"""
@@ -341,7 +355,7 @@ class QuartusDispatcher(BaseDispatcher):
         qsf_resource = intermediate(op / f"{self.project_name}.qsf", "quartus-qsf")
 
         # Project setup — always needed, it's what produces the .qpf/.qsf
-        self._setup_task = task.ProjectSetup(
+        self._setup_task = self._setup_create(
             dispatcher=self,
             device=self.device,
             vhdl_std=self.vhdl_std,
@@ -400,13 +414,7 @@ class QuartusDispatcher(BaseDispatcher):
                 "quartus-sof/jam/rbf outputs never embed the FSBL"
             )
 
-        needs_synthesis = any(
-            self.output_requested(t)
-            for t in ("quartus-sof", "quartus-jam", "quartus-rbf",
-                      "quartus-hps-sof", "quartus-hps-jam", "quartus-hps-rbf",
-                      "quartus-hps-periph-rbf", "quartus-core-rbf",
-                      "quartus-synthesis-report", "quartus-pnr-report", "timing-summary")
-        )
+        needs_synthesis = any(self.output_requested(t) for t in self.SYNTHESIS_TYPES)
         if not needs_synthesis:
             return
 
@@ -457,7 +465,7 @@ class QuartusDispatcher(BaseDispatcher):
         )
 
         # Assembler
-        task.QuartusAsm(
+        self._asm_task = task.QuartusAsm(
             dispatcher=self,
             quartus_bin=quartus_bin,
             project_name=self.project_name,

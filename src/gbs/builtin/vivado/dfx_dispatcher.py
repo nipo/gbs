@@ -10,6 +10,7 @@ from ...build.task import Resource, ResourceTypology
 from ...build.type_aliases import sibling_aliases
 from ...project.dfx import PLATFORM_TYPE
 from ...timing_summary import TIMING_SUMMARY_FILE_TYPE, TimingSummaryTask, VivadoTimingParser
+from ..dfx_sources import reference_sources
 from ..output_copy.task import CopyTask
 from .base import VivadoDispatcherBase
 from .dfx_task import (
@@ -176,18 +177,7 @@ class VivadoDfxPlatformDispatcher(_DfxDispatcher):
 
     def _reference_sources(self, partition: str) -> list[Resource]:
         """Sources of a reference module and its dependencies"""
-        fileset = self.context.dfx_filesets[partition]
-        resources = []
-        for name in fileset.partitions:
-            generated = self.context.generated_sources.get(name)
-            if generated:
-                # Built from a description: what a plugin generated from it
-                resources.extend(r for r in generated if r not in resources)
-                continue
-            resources.extend(
-                self.context.source_resource_get(
-                    name, source, self.context.plan.types_with_library)
-                for source in fileset.sources.get(name, []))
+        resources = reference_sources(self.context, partition)
         self._types_check(f"the reference module of partition '{partition}'",
                           resources, MODULE_INPUT_TYPES)
         return resources
