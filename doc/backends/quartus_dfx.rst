@@ -92,14 +92,55 @@ default.
 On an SoC
 ---------
 
-With ``HPS_INITIALIZATION "HPS FIRST"``, the boot image holds the I/O,
-the memory controller and the first stage boot loader
+With ``HPS_INITIALIZATION "HPS FIRST"``, the boot image holds the I/O
+of the HPS, the memory controller and the first stage boot loader
 (``quartus-hps-periph-rbf``), and Linux loads the fabric
 (``quartus-core-rbf``), then the partial bitstreams. The boot image only
 changes with the settings of the HPS: other designs load on top of it.
 
-On Agilex 5, Trusted Firmware-A as Altera releases it (seen in 2.15.1)
-isolates the HPS from the fabric before any configuration, and only
-connects it again after a full one: the first access after a partial
-load hangs the HPS. ``intel_fpga_config_start()`` must not request the
-isolation when the partial flag is set.
+Trusted Firmware-A on Agilex 5
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Partial reconfiguration from Linux needs a change in Trusted Firmware-A
+(TF-A), which carries the bitstreams from Linux to the configuration
+controller of the device. Without it, the partial bitstream loads and
+Linux reports a success, but the first access of the HPS to the fabric
+afterwards never completes, and the system hangs.
+
+TF-A isolates the HPS from the fabric before any configuration, and only
+connects it again after a full one. It must not isolate it for a partial
+one, in ``intel_fpga_config_start()``:
+
+.. code-block:: diff
+
+    #if PLATFORM_MODEL == PLAT_SOCFPGA_AGILEX5
+    	/*
+    	 * To trigger isolation
+    	 * FPGA configuration complete signal should be de-asserted
+    	 */
+   -	INFO("SOCFPGA: Request SDM to trigger isolation\n");
+   -	status = mailbox_send_fpga_config_comp();
+   +	if (!CONFIG_TEST_FLAG(flag, PARTIAL_CONFIG)) {
+   +		INFO("SOCFPGA: Request SDM to trigger isolation\n");
+   +		status = mailbox_send_fpga_config_comp();
+    
+   -	if (status < 0) {
+   -		INFO("SOCFPGA: Isolation for FPGA configuration complete is not executed\n");
+   +		if (status < 0) {
+   +			INFO("SOCFPGA: Isolation for FPGA configuration complete is not executed\n");
+   +		}
+    	}
+    #endif
+
+The function is in ``socfpga_sip_svc.c``, whose folder depends on the
+version:
+
+- ``plat/intel/soc/common/`` in TF-A up to 2.16.0, and in the releases of
+  Altera up to ``socfpga_v2.15.1``;
+- ``plat/altera/soc/common_intel/`` in the development branch of TF-A.
+
+None of these had the change on 2026-12-28. The Linux kernel needs none.
+To tell whether a board is affected, look at its console during a partial
+load: the firmware must not print ``Request SDM to trigger isolation``.
+This message shows if TF-A is built with ``LOG_LEVEL`` 40 or more, as
+debug builds are.
