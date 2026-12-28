@@ -54,7 +54,10 @@ What differs from Vivado
   design twice, the first time to find the instance.
 
 ``constraints``
-  SDC files.
+  SDC files of the reference module. The package holds them and those of
+  the static design: a module build reads them all again, except those of
+  the reference module it replaces, since a partition database does not
+  keep the clocks of the top.
 
 ``topcell`` of a module group
   The entity to put in the partition. It may be left out when a plugin

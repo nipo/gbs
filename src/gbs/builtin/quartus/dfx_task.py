@@ -20,7 +20,7 @@ import zipfile
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from ...build.task import BuildError, Task
+from ...build.task import BuildError, Resource, Task
 from ...project.dfx import PACKAGE_MANIFEST, PLATFORM_TYPE
 from .task import ProjectSetup, QuartusSubprocess
 
@@ -114,6 +114,16 @@ class Platform:
     @property
     def partitions(self) -> dict[str, dict]:
         return self.data["partitions"]
+
+    def constraints(self, partition: str) -> list[str]:
+        """Timing constraints a module build in a partition needs
+
+        Those of the static design, and of the reference modules which
+        stay in the other partitions.
+        """
+        return self.data["constraints"] + [
+            c for name, data in self.partitions.items() if name != partition
+            for c in data["constraints"]]
 
 
 def _partition_assignments(name: str, instance: str) -> list[str]:
@@ -317,14 +327,39 @@ class PlatformPackage(Task):
         self.topcell = topcell
         self.cells = cells
         self.descriptions = descriptions
+        self.constraints: list[tuple[str | None, Resource]] = []
         for resource in descriptions.values():
             self.add_input(resource, consume=False)
+
+    def constraints_add(self, resource: Resource, partition: str | None = None) -> None:
+        """Pack timing constraints, of the static design or of a reference module
+
+        Sources are hooked up in several rounds: what a round already
+        gave is left as it is.
+        """
+        if any(r.path == resource.path and (partition is None or owner in (None, partition))
+               for owner, r in self.constraints):
+            return
+        self.constraints.append((partition, resource))
+        self.add_input(resource, consume=False)
+
+    def _constraints_members(self) -> list[tuple[str | None, str, Path]]:
+        """Partition, name in the package and path of each file, in order"""
+        return [(partition, f"constraints/{index}_{resource.path.name}", resource.path)
+                for index, (partition, resource) in enumerate(self.constraints)]
 
     async def work(self) -> None:
         static = _tagged(self.inputs, STATIC_QDB)
         instances = json.loads(_tagged(self.inputs, INSTANCES).read_text())
         with open(static, "rb") as f:
             digest = hashlib.file_digest(f, "sha256").hexdigest()
+        # A module build reads them again: a database only holds the
+        # constraints bound to an entity, not the clocks of the top
+        constraints = self._constraints_members()
+
+        def of(partition: str | None) -> list[str]:
+            return [member for owner, member, _ in constraints if owner == partition]
+
         manifest = {
             "format": PLATFORM_FORMAT,
             "tool": PLATFORM_TOOL,
@@ -332,8 +367,10 @@ class PlatformPackage(Task):
             "topcell": self.topcell,
             "quartus": _tagged(self.inputs, VERSION).read_text().strip(),
             "static": digest,
+            "constraints": of(None),
             "partitions": {
-                c.name: {"instance": instances[c.name], "region": list(c.region), "entity": c.entity}
+                c.name: {"instance": instances[c.name], "region": list(c.region),
+                         "entity": c.entity, "constraints": of(c.name)}
                 for c in self.cells},
         }
         for output in self.outputs:
@@ -341,6 +378,8 @@ class PlatformPackage(Task):
             with zipfile.ZipFile(output.path, "w", zipfile.ZIP_DEFLATED) as zf:
                 zf.writestr(PACKAGE_MANIFEST, json.dumps(manifest, indent=2) + "\n")
                 zf.write(static, PACKAGE_STATIC)
+                for _, member, path in constraints:
+                    zf.write(path, member)
                 for cell in self.cells:
                     zf.write(_tagged(self.inputs, REFERENCE_QDB, cell.name),
                              f"{cell.name}/{PACKAGE_REFERENCE}")
@@ -388,6 +427,8 @@ class PlatformUnpack(_QuartusCommand):
                 for name in data["partitions"]:
                     (static.parent / f"{name}.qdb").write_bytes(
                         zf.read(f"{name}/{PACKAGE_REFERENCE}"))
+                for member in Platform(data).constraints(self.partition):
+                    zf.extract(member, static.parent)
                 _tagged(self.outputs, MANIFEST).write_bytes(content)
         except (zipfile.BadZipFile, KeyError, ValueError) as e:
             raise BuildError(f"{package} is no valid DFX platform package: {e}")
@@ -423,6 +464,9 @@ class ModuleProjectSetup(ProjectSetup):
         self.assignments = module_assignments(
             self.platform, self.partition, entity, static,
             {name: static.parent / f"{name}.qdb" for name in self.platform.partitions})
+        self.assignments += [
+            f'set_global_assignment -name SDC_FILE "{static.parent / member}"'
+            for member in self.platform.constraints(self.partition)]
         await super().work()
 
 

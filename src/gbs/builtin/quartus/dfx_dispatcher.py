@@ -77,6 +77,7 @@ class QuartusDfxPlatformDispatcher(_DfxDispatcher):
         super().__init__(context, name="quartus-dfx-platform", **kwargs)
         self.partitions = platform["partitions"]
         self.cells: list[ReconfigurableCell] = []
+        self._packages: list[dfx_task.PlatformPackage] = []
 
     def _cells_create(self) -> None:
         entities = self.context.dfx_cells
@@ -115,14 +116,15 @@ class QuartusDfxPlatformDispatcher(_DfxDispatcher):
             descriptions = {
                 name: self.context.get_resource(Path(p["file"]))
                 for name, p in self.partitions.items() if p.get("file")}
-            dfx_task.PlatformPackage(
+            self._packages.append(dfx_task.PlatformPackage(
                 self, self.device, self.context.get_topcell(), self.cells, descriptions,
                 inputs=[static, version, instances, *references],
-                outputs=packages)
+                outputs=packages))
         self._partials_create([c.name for c in self.cells])
 
     async def _sources_hookup(self) -> None:
         await super()._sources_hookup()
+        self._constraints_pack(self._setup_task.inputs)
         # Unlike with Vivado, the static design is synthesized with the
         # reference modules in place
         for cell in self.cells:
@@ -132,10 +134,18 @@ class QuartusDfxPlatformDispatcher(_DfxDispatcher):
                                           typology=ResourceTypology.SOURCE)
                 for c in self.partitions[cell.name]["constraints"]]
             self._types_check(f"the reference module of partition '{cell.name}'", sources)
+            self._constraints_pack([*sources, *constraints], cell.name)
             for resource in [*sources, *constraints]:
                 for consumer in (self._setup_task, self._map_task):
                     if consumer and resource.path not in {r.path for r in consumer.inputs}:
                         consumer.add_input(resource, consume=False)
+
+
+    def _constraints_pack(self, resources, partition: str | None = None) -> None:
+        for package in self._packages:
+            for resource in resources:
+                if resource.file_type == "quartus-sdc":
+                    package.constraints_add(resource, partition)
 
 
 class QuartusDfxModuleDispatcher(_DfxDispatcher):

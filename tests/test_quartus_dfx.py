@@ -39,10 +39,12 @@ root:
           instance: shell/slot
           region: X10_Y20:X59_Y79
           reference: demo.rm_zeta
+          constraints: [zeta.sdc]
         other:
           instance: shell/other
           region: ["X70_Y20:X89_Y39", "X70_Y40:X79_Y49"]
           reference: demo.rm_beta
+          constraints: [beta.sdc]
   - name: alpha
     deps: [demo.rm_alpha]
     sources:
@@ -75,7 +77,7 @@ FILES = {
     "lib/rm_alpha.gbs.yaml": "sources:\n  - {file_type: vhdl, files: [alpha.vhd]}\n",
     "lib/rm_bad.gbs.yaml":
         "sources:\n  - {file_type: quartus-pin-assignment, files: [bad.tcl]}\n",
-    "top.vhd": "", "pins.tcl": "# pins\n", "clocks.sdc": "",
+    "top.vhd": "", "pins.tcl": "# pins\n", "clocks.sdc": "", "zeta.sdc": "", "beta.sdc": "",
     "lib/shell.vhd": "", "lib/zeta.vhd": "", "lib/beta.vhd": "", "lib/alpha.vhd": "",
     "lib/bad.tcl": "",
 }
@@ -212,6 +214,12 @@ async def test_platform_and_module(tmp_path):
     assert "TOP_LEVEL_ENTITY top\n" in impl
     assert 'ENTITY_REBINDING alpha_entity -to "shell|slot"' in impl
     assert 'other.qdb" -to "shell|other"' in impl
+    # What gives its clocks to the module, but nothing about the reference
+    # module it replaces
+    assert impl.count("SDC_FILE") == 2
+    assert 'SDC_FILE "' + str(tmp_path / "gbs-build/alpha/platform/constraints") in impl
+    assert "_clocks.sdc" in impl and "_beta.sdc" in impl
+    assert (tmp_path / "gbs-build/alpha/platform/constraints/0_clocks.sdc").exists()
     assert "alpha.vhd" in impl and "shell.vhd" not in impl and "zeta.vhd" not in impl
     # The constraints of the static region come first
     assert impl.index("QDB_FILE_PARTITION") < impl.index("alpha.vhd")
