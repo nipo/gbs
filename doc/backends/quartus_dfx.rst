@@ -68,7 +68,8 @@ Module sources
 
 Quartus version
   A module build needs the version the platform was built with, and stops
-  otherwise: partition databases do not move between versions.
+  otherwise: the package holds databases of that version only. (Quartus
+  can export version-compatible ones, gbs does not.)
 
 How it works
 ------------
@@ -87,3 +88,18 @@ The device refuses a partial bitstream made for another static region.
 gbs sets no user ID in the bitstream: the platform ID register of the
 partitions NSL generates reads as its ``simulation_id_c`` generic, 0 by
 default.
+
+On an SoC
+---------
+
+With ``HPS_INITIALIZATION "HPS FIRST"``, the boot image holds the I/O,
+the memory controller and the first stage boot loader
+(``quartus-hps-periph-rbf``), and Linux loads the fabric
+(``quartus-core-rbf``), then the partial bitstreams. The boot image only
+changes with the settings of the HPS: other designs load on top of it.
+
+On Agilex 5, Trusted Firmware-A as Altera releases it (seen in 2.15.1)
+isolates the HPS from the fabric before any configuration, and only
+connects it again after a full one: the first access after a partial
+load hangs the HPS. ``intel_fpga_config_start()`` must not request the
+isolation when the partial flag is set.
