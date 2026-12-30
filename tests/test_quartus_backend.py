@@ -117,6 +117,43 @@ def test_quartus_synthesize_pass_filter_vars():
     assert filter_vars["part"] == "10CL025YU256C8G"
 
 
+def _part_query_count(tmp_path, part, passes):
+    """Create passes for a part, return how many times quartus_sh was started"""
+    log = tmp_path / "calls"
+    log.touch()
+    quartus_sh = tmp_path / "quartus" / "bin" / "quartus_sh"
+    quartus_sh.parent.mkdir(parents=True)
+    quartus_sh.write_text(
+        f'#!/bin/sh\necho call >> "{log}"\n'
+        'echo "family:{Cyclone 10 LP}"\necho "device:10CL025Y"\n')
+    quartus_sh.chmod(0o755)
+    gbs_config = SimpleNamespace(
+        get_tool=lambda name: ToolConfig(name="quartus", config={"path": str(tmp_path)}))
+
+    created = [QuartusSynthesizePass({"target": {"part": part}}, gbs_config=gbs_config)
+               for _ in range(passes)]
+    return created, len(log.read_text().splitlines())
+
+
+def test_pass_does_not_start_quartus_for_other_vendors(tmp_path):
+    """Test that a pass for a non-Altera part never runs quartus_sh"""
+    created, calls = _part_query_count(tmp_path, "xczu2eg-sfvc784-1-i", 1)
+
+    assert calls == 0
+    assert "not an Altera/Intel device" in created[0].probe()
+
+
+def test_pass_queries_part_info_once(tmp_path):
+    """Test that passes for the same Altera part share one quartus_sh query"""
+    created, calls = _part_query_count(tmp_path, "10CL025YU256C8G", 3)
+
+    assert calls == 1
+    for pass_obj in created:
+        filter_vars = pass_obj.filter_vars()
+        assert filter_vars["family"] == "Cyclone 10 LP"
+        assert filter_vars["die"] == "10CL025Y"
+
+
 def test_pass_creates_dispatcher():
     """Test that pass creates a QuartusDispatcher correctly"""
     config = {

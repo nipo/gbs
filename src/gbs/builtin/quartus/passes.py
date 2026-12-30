@@ -1,6 +1,7 @@
 """Altera Quartus Pass definitions"""
 
 from __future__ import annotations
+from functools import lru_cache
 from typing import Any
 from pathlib import Path
 
@@ -80,18 +81,24 @@ class QuartusSynthesizePass(BasePass):
             if tool_config and "path" in tool_config.config:
                 self._quartus_bin = expand_path(tool_config.config["path"]) / "quartus" / "bin"
 
+        # Passes are created for any part, before probe() rejects those of
+        # other vendors: only start Quartus for a part it may know.
         self._part_info = {}
-        if self._part and self._quartus_bin:
+        if self._part_is_altera and self._quartus_bin:
             self._part_info = _query_part_info(self._quartus_bin, self._part)
 
-    def probe(self) -> str | None:
-        # Quartus is Altera/Intel-only. Common part-family prefixes: 10C
-        # (Cyclone 10), EP1/EP2/EP3/EP4 (older Cyclone/Arria/Stratix),
-        # 5C/5A/5S (Cyclone V/Arria V/Stratix V), AGF/AGI (Agilex),
-        # 10AX/10AS (Arria 10, Stratix 10), A5E (Agilex 5E).
+    @property
+    def _part_is_altera(self) -> bool:
+        """Whether the target part looks like an Altera/Intel device"""
+        # Common part-family prefixes: 10C (Cyclone 10), EP1/EP2/EP3/EP4
+        # (older Cyclone/Arria/Stratix), 5C/5A/5S (Cyclone V/Arria V/
+        # Stratix V), AGF/AGI (Agilex), 10AX/10AS (Arria 10, Stratix 10),
+        # A5E (Agilex 5E).
         prefixes = ("ep", "10a", "10c", "5a", "5c", "5s", "agf", "agi", "a5e")
-        part = (self._part or "").lower()
-        if not any(part.startswith(p) for p in prefixes):
+        return (self._part or "").lower().startswith(prefixes)
+
+    def probe(self) -> str | None:
+        if not self._part_is_altera:
             return f"target part {self._part!r} is not an Altera/Intel device"
         return self.probe_tool("quartus")
 
@@ -140,11 +147,16 @@ class QuartusSynthesizePass(BasePass):
         )]
 
 
+@lru_cache(maxsize=None)
 def _query_part_info(quartus_bin: Path, part: str) -> dict[str, str]:
     """Query device info from quartus_sh.
 
     Uses get_part_info TCL command to extract family and device
     name directly from the Quartus device database.
+
+    Starting Quartus takes seconds and planning creates passes many times,
+    so each part is only queried once per process. Callers share the
+    returned dict and must not modify it.
 
     Returns:
         Dict with 'family' and 'device' keys, or empty if query fails.
